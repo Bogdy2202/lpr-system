@@ -1,0 +1,10 @@
+!pip install roboflow
+
+from roboflow import Roboflow
+rf = Roboflow(api_key="TGOPQvrtpwBM7Fy8d9UN")
+project = rf.workspace("bogdy").project("romanian-lpr-detection")
+version = project.version(1)
+dataset = version.download("yolov8")
+                
+
+                

@@ -1,0 +1,95 @@
+# ================================================
+# LPR System - Ingress (External Access)
+# ================================================
+# Necesită un Ingress Controller (nginx, traefik, etc.)
+# ================================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: lpr-ingress
+  namespace: lpr-system
+  annotations:
+    # Nginx Ingress
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    # WebSocket support
+    nginx.ingress.kubernetes.io/websocket-services: "signaling-service"
+    nginx.ingress.kubernetes.io/upstream-hash-by: "$request_uri"
+    # CORS
+    nginx.ingress.kubernetes.io/enable-cors: "true"
+    nginx.ingress.kubernetes.io/cors-allow-origin: "*"
+    nginx.ingress.kubernetes.io/cors-allow-methods: "GET, POST, PUT, DELETE, OPTIONS"
+    nginx.ingress.kubernetes.io/cors-allow-headers: "DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization"
+spec:
+  ingressClassName: nginx
+  rules:
+  # Everything on one domain - ingress splits by path
+  - host: lpr.local
+    http:
+      paths:
+      # API + WebSocket → signaling server
+      - path: /api
+        pathType: Prefix
+        backend:
+          service:
+            name: signaling-service
+            port:
+              number: 8080
+      - path: /ws
+        pathType: Exact
+        backend:
+          service:
+            name: signaling-service
+            port:
+              number: 8080
+      - path: /health
+        pathType: Exact
+        backend:
+          service:
+            name: signaling-service
+            port:
+              number: 8080
+      # Frontend → everything else
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: frontend-service
+            port:
+              number: 80
+
+---
+# Alternativ: NodePort Services pentru access direct (development)
+# Decomentează dacă nu ai Ingress Controller
+---
+# apiVersion: v1
+# kind: Service
+# metadata:
+#   name: frontend-nodeport
+#   namespace: lpr-system
+# spec:
+#   type: NodePort
+#   selector:
+#     app: lpr-frontend
+#   ports:
+#   - port: 80
+#     targetPort: 3000
+#     nodePort: 30080
+#     name: http
+
+# ---
+# apiVersion: v1
+# kind: Service
+# metadata:
+#   name: signaling-nodeport
+#   namespace: lpr-system
+# spec:
+#   type: NodePort
+#   selector:
+#     app: signaling-server
+#   ports:
+#   - port: 8080
+#     targetPort: 8080
+#     nodePort: 30088
+#     name: http

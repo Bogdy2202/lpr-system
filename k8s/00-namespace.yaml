@@ -1,0 +1,10 @@
+# ================================================
+# LPR System - Kubernetes Namespace
+# ================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lpr-system
+  labels:
+    app: lpr
+    environment: production

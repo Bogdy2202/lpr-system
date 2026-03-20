@@ -1,0 +1,2 @@
+kubectl port-forward svc/frontend-service 3000:80 -n lpr-system &
+kubectl port-forward svc/signaling-service 8080:8080 -n lpr-system &

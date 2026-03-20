@@ -1,0 +1,11 @@
+# Ignore everything first
+*
+
+# Allow only what we need
+!requirements.txt
+!server.py
+!yolo11n.pt
+!plate_detector.pt
+!ocr_model/model.py
+!ocr_model/checkpoints/best_model.pth
+!Dockerfile

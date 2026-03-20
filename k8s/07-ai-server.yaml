@@ -1,0 +1,76 @@
+# ================================================
+# LPR System - AI Server Deployment
+# ================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-server
+  namespace: lpr-system
+  labels:
+    app: ai-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ai-server
+  template:
+    metadata:
+      labels:
+        app: ai-server
+    spec:
+      containers:
+        - name: ai-server
+          image: bogdy03/lpr-ai:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8000
+              protocol: TCP
+          env:
+            - name: SIGNALING_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: lpr-config
+                  key: SIGNALING_URL
+            - name: AI_DEVICE
+              valueFrom:
+                configMapKeyRef:
+                  name: lpr-config
+                  key: AI_DEVICE
+          resources:
+            requests:
+              memory: "1Gi"
+              cpu: "500m"
+            limits:
+              memory: "4Gi"
+              cpu: "2000m"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 45
+            periodSeconds: 10
+            timeoutSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-service
+  namespace: lpr-system
+  labels:
+    app: ai-server
+spec:
+  type: ClusterIP
+  selector:
+    app: ai-server
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      protocol: TCP

@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+# Environment files (secrets!)
+.env
+.env.*
+
+# Logs
+*.log
+npm-debug.log*
+
+# IDE
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
+*:Zone.Identifier
+
+# Git
+.git/
+.gitignore
+
+# Docker (nu includem docker-compose în imagine)
+docker-compose.yml
+Dockerfile
+
+# Database init (separat în K8s ConfigMap)
+init-db/
+
+# Documentation
+*.md
+README*
+
+# Tests
+test/
+tests/
+*.test.js
+*.spec.js

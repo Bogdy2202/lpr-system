@@ -1,0 +1,169 @@
+# ================================================
+# LPR System - Signaling Server (Backend)
+# ================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: signaling-server
+  namespace: lpr-system
+  labels:
+    app: signaling-server
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: signaling-server
+  template:
+    metadata:
+      labels:
+        app: signaling-server
+    spec:
+      # Anti-affinity: distribute pods pe noduri diferite
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                - key: app
+                  operator: In
+                  values:
+                  - signaling-server
+              topologyKey: kubernetes.io/hostname
+      
+      containers:
+      - name: signaling-server
+        image: bogdy03/lpr-signaling:latest
+        imagePullPolicy: Always
+        
+        ports:
+        - containerPort: 8080
+          name: http
+        
+        env:
+        # From ConfigMap
+        - name: PORT
+          valueFrom:
+            configMapKeyRef:
+              name: lpr-config
+              key: PORT
+        - name: NODE_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: lpr-config
+              key: NODE_ENV
+        - name: DB_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: lpr-config
+              key: DB_HOST
+        - name: DB_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: lpr-config
+              key: DB_PORT
+        - name: DB_NAME
+          valueFrom:
+            configMapKeyRef:
+              name: lpr-config
+              key: DB_NAME
+        - name: DB_USER
+          valueFrom:
+            configMapKeyRef:
+              name: lpr-config
+              key: DB_USER
+        - name: JWT_EXPIRES
+          valueFrom:
+            configMapKeyRef:
+              name: lpr-config
+              key: JWT_EXPIRES
+        - name: AI_URL
+          valueFrom:
+            configMapKeyRef:
+              name: lpr-config
+              key: AI_URL
+        # From Secrets
+        - name: DB_PASS
+          valueFrom:
+            secretKeyRef:
+              name: lpr-secrets
+              key: DB_PASS
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: lpr-secrets
+              key: JWT_SECRET
+        
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 2
+        
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1001
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      
+      terminationGracePeriodSeconds: 30
+
+---
+# Service Signaling Server
+apiVersion: v1
+kind: Service
+metadata:
+  name: signaling-service
+  namespace: lpr-system
+  labels:
+    app: signaling-server
+spec:
+  type: ClusterIP
+  selector:
+    app: signaling-server
+  ports:
+  - port: 8080
+    targetPort: 8080
+    name: http
+  # Session affinity pentru WebSocket
+  sessionAffinity: ClientIP
+  sessionAffinityConfig:
+    clientIP:
+      timeoutSeconds: 3600

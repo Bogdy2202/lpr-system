@@ -1,0 +1,70 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+
+# Model weights & large binaries
+*.pt
+*.pth
+*.onnx
+*.h5
+*.pkl
+
+# Datasets & image directories
+lpr-ai/dataset_HR/
+lpr-ai/dataset_HR.zip
+lpr-ai/final_poze/
+lpr-ai/crop_debug/
+lpr-ai/crop_academie/
+lpr-ai/crop_nou_pro/
+lpr-ai/plates_mania/poze/
+lpr-ai/plates_mania/poze_full/
+lpr-ai/plates_mania/poze_crop/
+lpr-ai/plates_mania/poze_label/
+lpr-ai/plates_mania/chrome_profile/
+lpr-ai/romanian-lpr-detection-1/
+lpr-ai/runs/
+lpr-ai/ocr_model/dataset/
+lpr-ai/ocr_model/checkpoints/
+lpr-ai/ocr_model/degradation_preview_outputs/
+lpr-ai/weights/
+
+# Video files
+*.mp4
+*.mkv
+*.avi
+*.mov
+
+# Secrets & env files
+.env
+.env.local
+.env*.local
+k8s/02-secrets.yaml
+
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Next.js
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Windows Zone.Identifier metadata
+*:Zone.Identifier
+
+# VS Code
+.vscode/
+
+# Misc
+.DS_Store
+*.pem

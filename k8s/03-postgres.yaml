@@ -1,0 +1,278 @@
+# ================================================
+# LPR System - PostgreSQL Database
+# ================================================
+
+# PersistentVolumeClaim - Stocare persistentă
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-pvc
+  namespace: lpr-system
+  labels:
+    app: postgres
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+
+---
+# ConfigMap pentru script-ul de inițializare
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: lpr-system
+data:
+  01-init.sql: |
+    -- ===============================================
+    -- LPR System – PostgreSQL Schema
+    -- ===============================================
+
+    -- 1. Users
+    CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      username VARCHAR(50) UNIQUE NOT NULL,
+      email VARCHAR(255) UNIQUE NOT NULL,
+      password VARCHAR(255) NOT NULL,
+      role VARCHAR(20) DEFAULT 'user' CHECK (role IN ('admin', 'user')),
+      is_active BOOLEAN DEFAULT true,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );
+
+    -- 2. Cameras
+    CREATE TABLE IF NOT EXISTS cameras (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(100) NOT NULL,
+      webrtc_url VARCHAR(255) NOT NULL,
+      ip INET,
+      location VARCHAR(100),
+      is_active BOOLEAN DEFAULT true,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );
+
+    -- 3. Camera Permissions
+    CREATE TABLE IF NOT EXISTS camera_permissions (
+      user_id INT REFERENCES users(id) ON DELETE CASCADE,
+      camera_id INT REFERENCES cameras(id) ON DELETE CASCADE,
+      PRIMARY KEY (user_id, camera_id)
+    );
+
+    -- 4. Plate Detections
+    CREATE TABLE IF NOT EXISTS plate_detections (
+      id BIGSERIAL PRIMARY KEY,
+      camera_id INT REFERENCES cameras(id),
+      plate_text VARCHAR(20) NOT NULL,
+      confidence DECIMAL(5,4),
+      image_path VARCHAR(500),
+      detected_at TIMESTAMP DEFAULT NOW()
+    );
+
+    -- Indexes
+    CREATE INDEX IF NOT EXISTS idx_camera_detected ON plate_detections(camera_id, detected_at);
+    CREATE INDEX IF NOT EXISTS idx_plate ON plate_detections(plate_text);
+
+    -- ===============================================
+    -- Test Data (password: password)
+    -- ===============================================
+    INSERT INTO users (username, email, password, role)
+    VALUES (
+      'admin',
+      'admin@lpr.local',
+      '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi',
+      'admin'
+    ) ON CONFLICT (username) DO NOTHING;
+
+    INSERT INTO users (username, email, password, role)
+    VALUES (
+      'user1',
+      'user1@lpr.local',
+      '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi',
+      'user'
+    ) ON CONFLICT (username) DO NOTHING;
+
+    INSERT INTO cameras (name, webrtc_url, ip, location)
+    VALUES
+      ('Intrare Principală', 'http://192.168.1.100', '192.168.1.100', 'Poarta 1'),
+      ('Parcare Sud', 'http://192.168.1.101', '192.168.1.101', 'Zona mare'),
+      ('Ieșire Service', 'http://192.168.1.102', '192.168.1.102', 'Lateral')
+    ON CONFLICT DO NOTHING;
+
+    -- ===============================================
+    -- Trigger: Admin primește automat acces la toate camerele
+    -- ===============================================
+    
+    -- Funcția trigger
+    CREATE OR REPLACE FUNCTION grant_admin_all_cameras()
+    RETURNS TRIGGER AS $$
+    BEGIN
+      IF NEW.role = 'admin' THEN
+        INSERT INTO camera_permissions (user_id, camera_id)
+        SELECT NEW.id, c.id FROM cameras c
+        WHERE NOT EXISTS (
+          SELECT 1 FROM camera_permissions cp 
+          WHERE cp.user_id = NEW.id AND cp.camera_id = c.id
+        );
+      END IF;
+      RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql;
+
+    -- Trigger la INSERT user
+    DROP TRIGGER IF EXISTS trg_admin_cameras_insert ON users;
+    CREATE TRIGGER trg_admin_cameras_insert
+    AFTER INSERT ON users
+    FOR EACH ROW
+    EXECUTE FUNCTION grant_admin_all_cameras();
+
+    -- Trigger la UPDATE role
+    DROP TRIGGER IF EXISTS trg_admin_cameras_update ON users;
+    CREATE TRIGGER trg_admin_cameras_update
+    AFTER UPDATE OF role ON users
+    FOR EACH ROW
+    WHEN (NEW.role = 'admin' AND OLD.role != 'admin')
+    EXECUTE FUNCTION grant_admin_all_cameras();
+
+    -- Trigger: Cameră nouă -> toți adminii primesc acces
+    CREATE OR REPLACE FUNCTION grant_camera_to_admins()
+    RETURNS TRIGGER AS $$
+    BEGIN
+      INSERT INTO camera_permissions (user_id, camera_id)
+      SELECT u.id, NEW.id FROM users u
+      WHERE u.role = 'admin'
+      AND NOT EXISTS (
+        SELECT 1 FROM camera_permissions cp 
+        WHERE cp.user_id = u.id AND cp.camera_id = NEW.id
+      );
+      RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql;
+
+    DROP TRIGGER IF EXISTS trg_camera_to_admins ON cameras;
+    CREATE TRIGGER trg_camera_to_admins
+    AFTER INSERT ON cameras
+    FOR EACH ROW
+    EXECUTE FUNCTION grant_camera_to_admins();
+
+    -- ===============================================
+    -- Aplică permisiuni pentru adminii existenți
+    -- ===============================================
+    INSERT INTO camera_permissions (user_id, camera_id)
+    SELECT u.id, c.id FROM users u, cameras c
+    WHERE u.role = 'admin'
+    ON CONFLICT DO NOTHING;
+
+    -- User1 vede primele 2 camere
+    INSERT INTO camera_permissions (user_id, camera_id)
+    VALUES (2, 1), (2, 2)
+    ON CONFLICT DO NOTHING;
+
+---
+# Deployment PostgreSQL
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: lpr-system
+  labels:
+    app: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:16-alpine
+        imagePullPolicy: IfNotPresent
+        
+        ports:
+        - containerPort: 5432
+          name: postgres
+        
+        env:
+        - name: POSTGRES_DB
+          value: "lpr_db"
+        - name: POSTGRES_USER
+          value: "postgres"
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: lpr-secrets
+              key: POSTGRES_PASSWORD
+        - name: PGDATA
+          value: "/var/lib/postgresql/data/pgdata"
+        
+        volumeMounts:
+        - name: postgres-storage
+          mountPath: /var/lib/postgresql/data
+        - name: init-scripts
+          mountPath: /docker-entrypoint-initdb.d
+        
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "500m"
+        
+        livenessProbe:
+          exec:
+            command:
+            - pg_isready
+            - -U
+            - postgres
+            - -d
+            - lpr_db
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        
+        readinessProbe:
+          exec:
+            command:
+            - pg_isready
+            - -U
+            - postgres
+            - -d
+            - lpr_db
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 2
+      
+      volumes:
+      - name: postgres-storage
+        persistentVolumeClaim:
+          claimName: postgres-pvc
+      - name: init-scripts
+        configMap:
+          name: postgres-init
+
+---
+# Service PostgreSQL (ClusterIP - intern only)
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-service
+  namespace: lpr-system
+  labels:
+    app: postgres
+spec:
+  type: ClusterIP
+  selector:
+    app: postgres
+  ports:
+  - port: 5432
+    targetPort: 5432
+    name: postgres
