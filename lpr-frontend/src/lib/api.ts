@@ -12,6 +12,17 @@ function getApiUrl(): string {
 
 export const API_URL = getApiUrl();
 
+function getAiUrl(): string {
+  if (process.env.NEXT_PUBLIC_AI_URL) return process.env.NEXT_PUBLIC_AI_URL;
+  if (typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    return 'http://localhost:8000';
+  }
+  return '';
+}
+
+export const AI_URL = getAiUrl();
+
 // Helper pentru fetch cu autentificare
 async function fetchWithAuth(endpoint: string, options: RequestInit = {}) {
   const token = getToken();
@@ -49,6 +60,7 @@ export interface Camera {
   name: string;
   location: string;
   webrtc_url: string;
+  rtsp_url?: string;
   ip?: string;
   is_active: boolean;
 }
@@ -57,6 +69,8 @@ export interface PlateDetection {
   id: number;
   plate_text: string;
   confidence: number | null;
+  image_path: string | null;
+  vehicle_image_path: string | null;
   detected_at: string;
 }
 
@@ -224,6 +238,7 @@ export interface CameraPermission {
 export async function createCamera(camera: {
   name: string;
   location: string;
+  rtsp_url: string;
   webrtc_url?: string;
   ip?: string;
   is_active?: boolean;
@@ -362,12 +377,19 @@ export interface JobStatus {
   total_frames: number;
   detections: number;
   error?: string;
+  video_url?: string;
 }
 
 export interface FrameDetection {
   plate_text: string;
   confidence: number;
   bbox: number[];
+}
+
+export interface VehicleDetection {
+  bbox: number[];
+  confidence: number;
+  class_id: number;
 }
 
 // Upload video pentru procesare AI
@@ -424,11 +446,26 @@ export async function getJobStatus(jobId: string): Promise<JobStatus> {
   return data;
 }
 
+// URL pentru descărcarea video-ului procesat
+export function getProcessedVideoUrl(jobId: string): string {
+  return `${API_URL}/api/ai/video/${jobId}`;
+}
+
+// Listare toate job-urile de procesare
+export async function getAllJobs(): Promise<Record<string, JobStatus>> {
+  const res = await fetchWithAuth('/api/ai/jobs');
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || data.detail || 'Eroare la listarea job-urilor');
+  }
+  return data;
+}
+
 // Trimite un frame de webcam pentru procesare
 export async function processWebcamFrame(
   blob: Blob,
   cameraId: number
-): Promise<{ detections: FrameDetection[]; count: number }> {
+): Promise<{ detections: FrameDetection[]; vehicles: VehicleDetection[]; count: number }> {
   const token = getToken();
   const formData = new FormData();
   formData.append('file', blob, 'frame.jpg');
@@ -445,4 +482,187 @@ export async function processWebcamFrame(
   }
 
   return data;
+}
+
+// ==================== Live Stream API ====================
+
+export interface StreamStatus {
+  job_id: string;
+  status: string;
+  camera_id: number;
+  stream_url: string;
+  frame_count: number;
+  detections_count: number;
+  error?: string;
+}
+
+// Pornește procesarea unui stream live
+export async function startLiveStream(
+  streamUrl: string,
+  cameraId: number
+): Promise<{ job_id: string; status: string }> {
+  const res = await fetchWithAuth(
+    `/api/ai/stream/start?stream_url=${encodeURIComponent(streamUrl)}&camera_id=${cameraId}`,
+    { method: 'POST' }
+  );
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || data.detail || 'Eroare la pornirea stream-ului');
+  }
+  return data;
+}
+
+// URL-ul MJPEG — direct la AI server (MJPEG streaming nu poate trece prin Node proxy fiabil)
+export function getLiveStreamUrl(jobId: string): string {
+  if (typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    return `http://localhost:8000/stream/live/${jobId}`;
+  }
+  return `${API_URL}/api/ai/stream/live/${jobId}`;
+}
+
+// Verifică status stream
+export async function getStreamStatus(jobId: string): Promise<StreamStatus> {
+  const res = await fetchWithAuth(`/api/ai/stream/status/${jobId}`);
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || data.detail || 'Eroare la verificarea statusului');
+  }
+  return data;
+}
+
+// Oprește un stream live
+export async function stopLiveStream(jobId: string): Promise<void> {
+  const res = await fetchWithAuth(`/api/ai/stream/stop/${jobId}`, { method: 'POST' });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || data.detail || 'Eroare la oprirea stream-ului');
+  }
+}
+
+// ==================== LPSR (License Plate Super Resolution) API ====================
+
+function getLpsrUrl(): string {
+  if (process.env.NEXT_PUBLIC_LPSR_URL) return process.env.NEXT_PUBLIC_LPSR_URL;
+  if (typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    return 'http://localhost:8001';
+  }
+  return '';
+}
+
+export const LPSR_URL = getLpsrUrl();
+
+export interface LpsrResult {
+  plate_hr: string;
+  plate_sr: string;
+  image: string; // base64 encoded enhanced image
+}
+
+export async function enhancePlate(file: File): Promise<LpsrResult> {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const res = await fetch(`${LPSR_URL}/enhance`, {
+    method: 'POST',
+    headers: {
+      'accept': 'application/json',
+    },
+    body: formData,
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.detail || 'Eroare la procesarea LPSR');
+  }
+  return data;
+}
+
+export async function lpsrHealthCheck(): Promise<boolean> {
+  try {
+    const res = await fetch(`${LPSR_URL}/healthcheck`);
+    const data = await res.json();
+    return data.status === 'ONLINE';
+  } catch {
+    return false;
+  }
+}
+
+// ==================== LPSR Detections (Backend) ====================
+
+export interface LpsrDetection {
+  id: number;
+  plate_hr: string | null;
+  plate_sr: string | null;
+  source_type: 'image' | 'video';
+  video_timestamp: number | null;
+  original_filename: string | null;
+  image_sr_base64: string | null;
+  created_at: string;
+}
+
+export interface SaveLpsrDetectionParams {
+  plate_hr: string;
+  plate_sr: string;
+  source_type: 'image' | 'video';
+  video_timestamp?: number;
+  original_filename?: string;
+  image_sr_base64?: string;
+  crop_image_base64?: string;
+}
+
+export async function saveLpsrDetection(params: SaveLpsrDetectionParams): Promise<{ id: number; created_at: string }> {
+  const res = await fetchWithAuth('/api/lpsr/detection', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Eroare la salvarea detecției LPSR');
+  return data.detection;
+}
+
+export async function saveLpsrDetectionsBatch(detections: SaveLpsrDetectionParams[]): Promise<{ count: number }> {
+  const res = await fetchWithAuth('/api/lpsr/detections/batch', {
+    method: 'POST',
+    body: JSON.stringify({ detections }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Eroare la salvarea detecțiilor LPSR');
+  return data;
+}
+
+export async function getLpsrDetections(limit = 50, offset = 0): Promise<{ detections: LpsrDetection[]; total: number }> {
+  const res = await fetchWithAuth(`/api/lpsr/detections?limit=${limit}&offset=${offset}`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Eroare la încărcarea detecțiilor LPSR');
+  return data;
+}
+
+export async function deleteLpsrDetection(id: number): Promise<void> {
+  const res = await fetchWithAuth(`/api/lpsr/detections/${id}`, { method: 'DELETE' });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Eroare la ștergerea detecției');
+}
+
+// ==================== BRIDGE (AI Server) ====================
+
+export async function startBridge(cameraId: number, rtspUrl: string): Promise<{ status: string }> {
+  const res = await fetch(
+    `${AI_URL}/bridge/start?camera_id=${cameraId}&rtsp_url=${encodeURIComponent(rtspUrl)}`,
+    { method: 'POST' }
+  );
+  return res.json();
+}
+
+export async function stopBridge(cameraId: number): Promise<{ status: string }> {
+  const res = await fetch(
+    `${AI_URL}/bridge/stop?camera_id=${cameraId}`,
+    { method: 'POST' }
+  );
+  return res.json();
+}
+
+export async function getBridgeStatus(cameraId: number): Promise<{ status: string }> {
+  const res = await fetch(`${AI_URL}/bridge/status?camera_id=${cameraId}`);
+  return res.json();
 }

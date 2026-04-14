@@ -3,6 +3,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   uploadVideoForProcessing,
   getJobStatus,
+  getProcessedVideoUrl,
   getCameras,
   type Camera,
   type JobStatus,
@@ -228,6 +229,30 @@ export default function VideoProcessModal({ onClose }: VideoProcessModalProps) {
               {jobStatus?.error && (
                 <div className="p-3 bg-red-500/20 border border-red-500/50 rounded-lg text-red-400 text-sm">
                   {jobStatus.error}
+                </div>
+              )}
+
+              {/* Video player after processing completes */}
+              {jobStatus?.status === 'completed' && jobId && (
+                <div className="space-y-2">
+                  <p className="text-sm font-medium text-gray-300">Video procesat:</p>
+                  <video
+                    controls
+                    className="w-full rounded-lg border border-blue-500/20"
+                    src={getProcessedVideoUrl(jobId)}
+                  >
+                    Browserul nu suportă redarea video.
+                  </video>
+                  <a
+                    href={getProcessedVideoUrl(jobId)}
+                    download={`processed_${jobId}.mp4`}
+                    className="inline-flex items-center gap-2 text-sm text-blue-400 hover:text-blue-300 transition-colors"
+                  >
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                    </svg>
+                    Descarcă video
+                  </a>
                 </div>
               )}
 

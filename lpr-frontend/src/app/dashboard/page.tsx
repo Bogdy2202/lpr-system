@@ -4,9 +4,12 @@ import { useRouter } from 'next/navigation';
 import AnimatedBackground from '@/components/AnimatedBackground';
 import CameraView from '@/components/CameraView';
 import AddCameraModal from '@/components/AddCameraModal';
+import EditCameraModal from '@/components/EditCameraModal';
+import DetectionDetailModal from '@/components/DetectionDetailModal';
 import VideoProcessModal from '@/components/VideoProcessModal';
 import WebcamProcessModal from '@/components/WebcamProcessModal';
-import { getCameras, getAllDetections, removeMyCamera, type Camera, type PlateDetection, type PlateDetectionWithCamera } from '@/lib/api';
+import LiveStreamModal from '@/components/LiveStreamModal';
+import { getCameras, getAllDetections, removeMyCamera, API_URL, type Camera, type PlateDetection, type PlateDetectionWithCamera } from '@/lib/api';
 import { getToken, connect, on, clearToken, disconnect } from '@/lib/socket';
 
 // Funcție pentru a obține rolul din token
@@ -32,9 +35,12 @@ export default function DashboardPage() {
   const [showAddCamera, setShowAddCamera] = useState(false);
   const [showVideoProcess, setShowVideoProcess] = useState(false);
   const [showWebcam, setShowWebcam] = useState(false);
+  const [showLiveStream, setShowLiveStream] = useState(false);
   const [userRole, setUserRole] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<Camera | null>(null);
+  const [editCamera, setEditCamera] = useState<Camera | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [selectedDetection, setSelectedDetection] = useState<PlateDetectionWithCamera | null>(null);
 
   // Verifică autentificarea
   useEffect(() => {
@@ -56,6 +62,8 @@ export default function DashboardPage() {
         id: Date.now(),
         plate_text: msg.plate_text,
         confidence: msg.confidence,
+        image_path: msg.image_path || null,
+        vehicle_image_path: msg.vehicle_image_path || null,
         detected_at: msg.detected_at,
         camera_id: msg.camera_id,
         camera_name: 'Live',
@@ -197,6 +205,15 @@ export default function DashboardPage() {
                   </svg>
                   Cameră web
                 </button>
+                <button
+                  onClick={() => setShowLiveStream(true)}
+                  className="flex items-center gap-2 px-4 py-2 bg-purple-600/20 hover:bg-purple-600/40 text-purple-400 rounded-lg transition-colors border border-purple-500/30"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                  </svg>
+                  Flux live
+                </button>
                 {userRole === 'admin' && (
                   <button
                     onClick={() => setShowAddCamera(true)}
@@ -242,6 +259,20 @@ export default function DashboardPage() {
                         <p className="text-sm text-gray-500">{camera.location}</p>
                       </div>
                       <div className={`w-3 h-3 rounded-full ${camera.is_active ? 'bg-green-500' : 'bg-gray-500'}`}></div>
+                      {userRole === 'admin' && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditCamera(camera);
+                          }}
+                          className="p-2 text-gray-500 hover:text-blue-400 hover:bg-blue-500/10 rounded-lg transition-colors"
+                          title="Editează camera"
+                        >
+                          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                          </svg>
+                        </button>
+                      )}
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -272,8 +303,19 @@ export default function DashboardPage() {
                   {recentDetections.map((detection) => (
                     <div
                       key={detection.id}
-                      className="bg-blue-500/10 rounded-lg px-3 py-2 animate-fadeIn"
+                      className="bg-blue-500/10 rounded-lg px-3 py-2 animate-fadeIn cursor-pointer hover:bg-blue-500/20 transition-colors"
+                      onClick={() => setSelectedDetection(detection)}
                     >
+                      {detection.image_path && (
+                        <div className="mb-2 rounded overflow-hidden border border-blue-500/20">
+                          <img
+                            src={`${API_URL}/uploads/${detection.image_path}`}
+                            alt={detection.plate_text}
+                            className="w-full h-auto object-contain max-h-24"
+                            loading="lazy"
+                          />
+                        </div>
+                      )}
                       <div className="flex justify-between items-start">
                         <div className="font-mono text-lg text-white font-bold">
                           {detection.plate_text}
@@ -322,6 +364,22 @@ export default function DashboardPage() {
           />
         )}
 
+        {/* Modal pentru editare cameră */}
+        {editCamera && (
+          <EditCameraModal
+            camera={editCamera}
+            onClose={() => setEditCamera(null)}
+            onCameraUpdated={(updated) => {
+              setCameras(cameras.map(c => c.id === updated.id ? updated : c));
+              setEditCamera(null);
+            }}
+            onCameraDeleted={(id) => {
+              setCameras(cameras.filter(c => c.id !== id));
+              setEditCamera(null);
+            }}
+          />
+        )}
+
         {/* Modal pentru procesare video */}
         {showVideoProcess && (
           <VideoProcessModal onClose={() => setShowVideoProcess(false)} />
@@ -330,6 +388,11 @@ export default function DashboardPage() {
         {/* Modal pentru cameră web */}
         {showWebcam && (
           <WebcamProcessModal onClose={() => setShowWebcam(false)} />
+        )}
+
+        {/* Modal pentru flux live */}
+        {showLiveStream && (
+          <LiveStreamModal onClose={() => setShowLiveStream(false)} />
         )}
 
         {/* Dialog confirmare eliminare cameră */}
@@ -360,6 +423,14 @@ export default function DashboardPage() {
               </div>
             </div>
           </div>
+        )}
+
+        {/* Modal detalii detecție */}
+        {selectedDetection && (
+          <DetectionDetailModal
+            detection={selectedDetection}
+            onClose={() => setSelectedDetection(null)}
+          />
         )}
       </div>
     </div>

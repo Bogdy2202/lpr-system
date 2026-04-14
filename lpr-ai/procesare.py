@@ -19,19 +19,20 @@ import os
 import sys
 import torch
 import torch.nn as nn
+from PIL import ImageFont, ImageDraw, Image
 
-# Import model CRNN propriu
+# Import model CRNN propriu (arhitectura din ocr_colab.py)
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'ocr_model'))
-from model import CRNN, NUM_CLASSES, decode_batch
+from ocr_colab import CRNN, NUM_CLASSES, decode_batch
 
 # ─── CONFIGURARE ──────────────────────────────────────────────
-PATH_MODEL_PLACUTE = 'runs/detect/Proiect_LPR/model_placute_v13/weights/best.pt'
-NUME_VIDEO = 'video_acad.mp4'
-VIDEO_IESIRE = 'acad_pro_nou.mp4'
-DIR_CROP = 'crop_nou_pro'
+PATH_MODEL_PLACUTE = 'plate_detector_yolo26m/weights/best.pt'
+NUME_VIDEO = 'video.mkv'
+VIDEO_IESIRE = 'video22.mp4'
+DIR_CROP = 'crop_debug22'
 
 CRNN_MODEL_PATH = os.path.join(
-    os.path.dirname(__file__), 'ocr_model', 'checkpoints', 'best_model.pth'
+    os.path.dirname(__file__), 'model_colab.pth'
 )
 CRNN_IMG_W = 320
 CRNN_IMG_H = 96
@@ -58,6 +59,41 @@ JUDETE_NUMERE = {
     'TR': 'Teleorman', 'TM': 'Timiș', 'TL': 'Tulcea', 'VS': 'Vaslui',
     'VL': 'Vâlcea', 'VN': 'Vrancea', 'B': 'București',
 }
+
+# ─── FONT UNICODE (PIL) ──────────────────────────────────────
+_FONT_PATHS = [
+    '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+    '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+    '/usr/share/fonts/TTF/DejaVuSans-Bold.ttf',
+]
+PIL_FONT = None
+for _fp in _FONT_PATHS:
+    if os.path.exists(_fp):
+        PIL_FONT = ImageFont.truetype(_fp, 18)
+        break
+if PIL_FONT is None:
+    PIL_FONT = ImageFont.load_default()
+
+
+def put_text_unicode(img, text, org, color_bgr, font=None):
+    """Desenează text Unicode pe o imagine OpenCV folosind PIL."""
+    if font is None:
+        font = PIL_FONT
+    # OpenCV BGR → PIL RGB
+    img_pil = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+    draw = ImageDraw.Draw(img_pil)
+    color_rgb = (color_bgr[2], color_bgr[1], color_bgr[0])
+    draw.text(org, text, font=font, fill=color_rgb)
+    # PIL RGB → OpenCV BGR
+    return cv2.cvtColor(np.array(img_pil), cv2.COLOR_RGB2BGR)
+
+
+def get_text_size_unicode(text, font=None):
+    """Returnează (width, height) pentru text Unicode."""
+    if font is None:
+        font = PIL_FONT
+    bbox = font.getbbox(text)
+    return bbox[2] - bbox[0], bbox[3] - bbox[1]
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -317,25 +353,7 @@ def main():
             device=0
         )
 
-        # === PASUL 2: Detectare plăcuțe ===
-        results_plate = model_placute(frame, conf=0.40, verbose=False, device=0)
-
-        plate_boxes = []
-        for p_box in results_plate[0].boxes:
-            x1, y1, x2, y2 = map(int, p_box.xyxy[0])
-            pad = 6
-            x1c = max(0, x1 - pad)
-            y1c = max(0, y1 - pad)
-            x2c = min(frame.shape[1], x2 + pad)
-            y2c = min(frame.shape[0], y2 + pad)
-            crop = frame[y1c:y2c, x1c:x2c]
-            if crop.size > 0 and crop.shape[0] > 5 and crop.shape[1] > 10:
-                plate_boxes.append({
-                    'coords': (x1, y1, x2, y2),
-                    'crop': crop
-                })
-
-        # === PASUL 3: Asociere plăcuță ↔ vehicul ===
+        # === PASUL 2 + 3: Detectare plăcuțe per vehicul detectat ===
         if results_veh[0].boxes.id is not None:
             boxes = results_veh[0].boxes.xyxy.cpu().numpy().astype(int)
             ids = results_veh[0].boxes.id.cpu().numpy().astype(int)
@@ -349,53 +367,68 @@ def main():
                         'best_crop': None, 'best_score': 0.0
                     }
 
+                # Cropăm zona mașinii din frame
+                veh_crop = frame[vy1:vy2, vx1:vx2]
+                if veh_crop.size == 0:
+                    continue
+
+                # Rulăm detectorul de plăcuțe DOAR pe cropul mașinii
+                results_plate = model_placute(veh_crop, conf=0.30, verbose=False, device=0)
+
                 plate_found = False
 
-                # Căutăm plăcuța care aparține acestui vehicul
-                for p_data in plate_boxes:
-                    px1, py1, px2, py2 = p_data['coords']
-                    pcx = (px1 + px2) // 2
-                    pcy = (py1 + py2) // 2
+                for p_box in results_plate[0].boxes:
+                    # Coordonate relative la cropul vehiculului
+                    rx1, ry1, rx2, ry2 = map(int, p_box.xyxy[0])
+                    pad = 6
+                    rx1c = max(0, rx1 - pad)
+                    ry1c = max(0, ry1 - pad)
+                    rx2c = min(veh_crop.shape[1], rx2 + pad)
+                    ry2c = min(veh_crop.shape[0], ry2 + pad)
+                    crop_raw = veh_crop[ry1c:ry2c, rx1c:rx2c]
+                    if crop_raw.size == 0 or crop_raw.shape[0] < 5 or crop_raw.shape[1] < 10:
+                        continue
 
-                    if vx1 < pcx < vx2 and vy1 < pcy < vy2:
-                        plate_found = True
-                        crop_raw = p_data['crop']
+                    plate_found = True
 
-                        # PASUL 4a: Preprocesare — deskew
-                        crop_clean = deskew_plate(crop_raw)
+                    # Coordonate absolute pentru desenare
+                    px1, py1, px2, py2 = vx1 + rx1, vy1 + ry1, vx1 + rx2, vy1 + ry2
 
-                        # PASUL 4b: OCR cu modelul CRNN
-                        text = reader.predict(crop_clean)
+                    # PASUL 4a: Preprocesare — deskew
+                    crop_clean = deskew_plate(crop_raw)
 
-                        if text and len(text) >= 5:
-                            historic[track_id]['readings'].append(text)
+                    # PASUL 4b: OCR cu modelul CRNN
+                    text = reader.predict(crop_clean)
 
-                        # PASUL 4c: Tracking best crop (calitate maximă)
-                        quality = compute_crop_quality(crop_raw)
-                        if quality > historic[track_id]['best_score']:
-                            historic[track_id]['best_score'] = quality
-                            historic[track_id]['best_crop'] = crop_raw.copy()
+                    if text and len(text) >= 5:
+                        historic[track_id]['readings'].append(text)
 
-                        # PASUL 4d: Salvare crop-uri pentru debug (max 5/vehicul)
-                        cnt = historic[track_id]['crop_count']
-                        if cnt < 5:
-                            ocr_tag = text if text else 'NONE'
-                            cv2.imwrite(
-                                os.path.join(DIR_CROP,
-                                             f"id{track_id}_f{frame_count}_{ocr_tag}_raw.jpg"),
-                                crop_raw)
-                            historic[track_id]['crop_count'] += 1
+                    # PASUL 4c: Tracking best crop (calitate maximă)
+                    quality = compute_crop_quality(crop_raw)
+                    if quality > historic[track_id]['best_score']:
+                        historic[track_id]['best_score'] = quality
+                        historic[track_id]['best_crop'] = crop_raw.copy()
 
-                        # Limităm memoria la 60 citiri
-                        if len(historic[track_id]['readings']) > 60:
-                            historic[track_id]['readings'] = \
-                                historic[track_id]['readings'][-60:]
+                    # PASUL 4d: Salvare crop-uri pentru debug (max 5/vehicul)
+                    cnt = historic[track_id]['crop_count']
+                    if cnt < 5:
+                        ocr_tag = text if text else 'NONE'
+                        cv2.imwrite(
+                            os.path.join(DIR_CROP,
+                                         f"id{track_id}_f{frame_count}_{ocr_tag}_raw.jpg"),
+                            crop_raw)
+                        historic[track_id]['crop_count'] += 1
 
-                        # Desenăm plăcuța (verde)
-                        cv2.rectangle(display,
-                                      (px1, py1), (px2, py2),
-                                      (0, 255, 0), 2)
-                        break
+                    # Limităm memoria la 60 citiri
+                    if len(historic[track_id]['readings']) > 60:
+                        historic[track_id]['readings'] = \
+                            historic[track_id]['readings'][-60:]
+
+                    # Desenăm plăcuța (verde) în coordonate absolute
+                    cv2.rectangle(display,
+                                  (px1, py1), (px2, py2),
+                                  (0, 255, 0), 2)
+                    break
 
                 # Fallback: detectorul nu a găsit plăcuță → crop din zona inferioară a vehiculului
                 if not plate_found:
@@ -422,18 +455,15 @@ def main():
                               (vx1, vy1), (vx2, vy2),
                               (255, 60, 60), 2)
 
-                # Etichetă
-                (tw, th), _ = cv2.getTextSize(label,
-                                              cv2.FONT_HERSHEY_SIMPLEX,
-                                              0.68, 2)
+                # Etichetă (PIL pentru diacritice)
+                tw, th = get_text_size_unicode(label)
                 cv2.rectangle(display,
-                              (vx1, vy1 - 34),
-                              (vx1 + tw + 6, vy1),
+                              (vx1, vy1 - th - 10),
+                              (vx1 + tw + 8, vy1),
                               (0, 0, 0), -1)
-                cv2.putText(display, label,
-                            (vx1 + 3, vy1 - 9),
-                            cv2.FONT_HERSHEY_SIMPLEX,
-                            0.68, culoare, 2)
+                display = put_text_unicode(display, label,
+                                           (vx1 + 4, vy1 - th - 6),
+                                           culoare)
 
         out.write(display)
 

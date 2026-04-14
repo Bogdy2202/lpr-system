@@ -27,7 +27,7 @@ const authMiddleware = (req, res, next) => {
 router.get('/', authMiddleware, async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT c.id, c.name, c.location, c.webrtc_url, c.is_active
+      `SELECT c.id, c.name, c.location, c.webrtc_url, c.rtsp_url, c.is_active
        FROM cameras c
        JOIN camera_permissions cp ON cp.camera_id = c.id
        WHERE cp.user_id = $1 AND c.is_active = true
@@ -49,7 +49,7 @@ router.get('/all/detections', authMiddleware, async (req, res) => {
   
   try {
     const result = await pool.query(
-      `SELECT pd.id, pd.plate_text, pd.confidence, pd.detected_at, c.name as camera_name, c.id as camera_id
+      `SELECT pd.id, pd.plate_text, pd.confidence, pd.image_path, pd.vehicle_image_path, pd.detected_at, c.name as camera_name, c.id as camera_id
        FROM plate_detections pd
        JOIN cameras c ON pd.camera_id = c.id
        JOIN camera_permissions cp ON cp.camera_id = c.id
@@ -72,7 +72,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
   
   try {
     const result = await pool.query(
-      `SELECT c.id, c.name, c.location, c.webrtc_url, c.ip, c.is_active
+      `SELECT c.id, c.name, c.location, c.webrtc_url, c.rtsp_url, c.ip, c.is_active
        FROM cameras c
        JOIN camera_permissions cp ON cp.camera_id = c.id
        WHERE cp.user_id = $1 AND c.id = $2 AND c.is_active = true`,
@@ -107,7 +107,7 @@ router.get('/:id/detections', authMiddleware, async (req, res) => {
     }
 
     const result = await pool.query(
-      `SELECT id, plate_text, confidence, detected_at
+      `SELECT id, plate_text, confidence, image_path, vehicle_image_path, detected_at
        FROM plate_detections
        WHERE camera_id = $1
        ORDER BY detected_at DESC
@@ -134,7 +134,7 @@ const adminMiddleware = (req, res, next) => {
 
 // POST /api/cameras - Creează o cameră nouă (doar admin)
 router.post('/', authMiddleware, adminMiddleware, async (req, res) => {
-  const { name, location, webrtc_url, ip, is_active = true } = req.body;
+  const { name, location, webrtc_url, rtsp_url, ip, is_active = true } = req.body;
 
   if (!name || !location) {
     return res.status(400).json({ error: 'Numele și locația sunt obligatorii' });
@@ -145,10 +145,10 @@ router.post('/', authMiddleware, adminMiddleware, async (req, res) => {
 
   try {
     const result = await pool.query(
-      `INSERT INTO cameras (name, location, webrtc_url, ip, is_active)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, name, location, webrtc_url, ip, is_active`,
-      [name, location, webrtc_url || null, cleanIp, is_active]
+      `INSERT INTO cameras (name, location, webrtc_url, rtsp_url, ip, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, name, location, webrtc_url, rtsp_url, ip, is_active`,
+      [name, location, webrtc_url || null, rtsp_url || null, cleanIp, is_active]
     );
 
     res.status(201).json({ 
@@ -164,7 +164,7 @@ router.post('/', authMiddleware, adminMiddleware, async (req, res) => {
 // PUT /api/cameras/:id - Actualizează o cameră (doar admin)
 router.put('/:id', authMiddleware, adminMiddleware, async (req, res) => {
   const cameraId = parseInt(req.params.id);
-  const { name, location, webrtc_url, ip, is_active } = req.body;
+  const { name, location, webrtc_url, rtsp_url, ip, is_active } = req.body;
 
   try {
     const result = await pool.query(
@@ -172,11 +172,12 @@ router.put('/:id', authMiddleware, adminMiddleware, async (req, res) => {
        SET name = COALESCE($1, name),
            location = COALESCE($2, location),
            webrtc_url = COALESCE($3, webrtc_url),
-           ip = COALESCE($4, ip),
-           is_active = COALESCE($5, is_active)
-       WHERE id = $6
-       RETURNING id, name, location, webrtc_url, ip, is_active`,
-      [name, location, webrtc_url, ip, is_active, cameraId]
+           rtsp_url = COALESCE($4, rtsp_url),
+           ip = COALESCE($5, ip),
+           is_active = COALESCE($6, is_active)
+       WHERE id = $7
+       RETURNING id, name, location, webrtc_url, rtsp_url, ip, is_active`,
+      [name, location, webrtc_url, rtsp_url, ip, is_active, cameraId]
     );
 
     if (result.rows.length === 0) {

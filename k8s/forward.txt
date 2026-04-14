@@ -1,2 +1,4 @@
 kubectl port-forward svc/frontend-service 3000:80 -n lpr-system &
 kubectl port-forward svc/signaling-service 8080:8080 -n lpr-system &
+
+ssh -L 8001:localhost:8001 bogdan.gruia@10.13.0.102

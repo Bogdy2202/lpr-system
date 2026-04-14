@@ -3,8 +3,10 @@
 
 # Allow only what we need
 !requirements.txt
-!server.py
+!requirements-gpu.txt
+!server_ai/
 !yolo11n.pt
+!yolo26n.pt
 !plate_detector.pt
 !ocr_model/model.py
 !ocr_model/checkpoints/best_model.pth

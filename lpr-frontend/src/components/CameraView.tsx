@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { WebRTCClient } from '@/lib/webrtc';
 import { on, off, watchCamera, sendSdpAnswer, sendIceCandidate, connect } from '@/lib/socket';
+import { startBridge, stopBridge, getBridgeStatus, API_URL } from '@/lib/api';
 import type { Camera, PlateDetection } from '@/lib/api';
 
 interface CameraViewProps {
@@ -23,6 +24,8 @@ export default function CameraView({ camera, onClose }: CameraViewProps) {
         id: Date.now(),
         plate_text: msg.plate_text,
         confidence: msg.confidence,
+        image_path: msg.image_path || null,
+        vehicle_image_path: msg.vehicle_image_path || null,
         detected_at: msg.detected_at,
       };
       setRecentDetections(prev => [detection, ...prev].slice(0, 10));
@@ -114,6 +117,18 @@ export default function CameraView({ camera, onClose }: CameraViewProps) {
     const cleanupError = on('error', handleError);
     const cleanupLpr = on('lpr_result', handleLprResult);
 
+    // Pornește bridge-ul RTSP dacă camera are rtsp_url
+    if (camera.rtsp_url) {
+      getBridgeStatus(camera.id).then(async (res) => {
+        if (res.status === 'not_found' || res.status === 'error') {
+          console.log('Starting bridge for camera', camera.id);
+          await startBridge(camera.id, camera.rtsp_url!);
+        }
+      }).catch(() => {
+        console.warn('AI server not reachable for bridge');
+      });
+    }
+
     // Solicităm vizualizarea camerei
     watchCamera(camera.id);
 
@@ -176,6 +191,27 @@ export default function CameraView({ camera, onClose }: CameraViewProps) {
               <button
                 onClick={() => {
                   setError('');
+                  setConnectionState('Conectare...');
+                  // Re-init WebRTC
+                  webrtcRef.current?.close();
+                  const webrtc = new WebRTCClient(camera.id, {
+                    onTrack: (stream) => {
+                      if (videoRef.current) videoRef.current.srcObject = stream;
+                    },
+                    onIceCandidate: (candidate) => sendIceCandidate(camera.id, candidate),
+                    onConnectionStateChange: (state) => {
+                      if (state === 'connected') setConnectionState('Conectat');
+                      else if (state === 'failed') { setConnectionState('Conexiune eșuată'); setError('Conexiunea WebRTC a eșuat'); }
+                      else setConnectionState(state);
+                    },
+                    onError: (err) => setError(err),
+                  });
+                  webrtc.init();
+                  webrtcRef.current = webrtc;
+                  // Re-start bridge if needed
+                  if (camera.rtsp_url) {
+                    startBridge(camera.id, camera.rtsp_url).catch(() => {});
+                  }
                   watchCamera(camera.id);
                 }}
                 className="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg text-white text-sm"
@@ -205,9 +241,17 @@ export default function CameraView({ camera, onClose }: CameraViewProps) {
             {recentDetections.map((detection) => (
               <div
                 key={detection.id}
-                className="flex items-center justify-between bg-blue-500/10 rounded-lg px-3 py-2"
+                className="flex items-center gap-3 bg-blue-500/10 rounded-lg px-3 py-2"
               >
-                <span className="font-mono text-lg text-white font-bold">
+                {detection.image_path && (
+                  <img
+                    src={`${API_URL}/uploads/${detection.image_path}`}
+                    alt={detection.plate_text}
+                    className="h-10 w-auto rounded border border-blue-500/20 object-contain"
+                    loading="lazy"
+                  />
+                )}
+                <span className="font-mono text-lg text-white font-bold flex-1">
                   {detection.plate_text}
                 </span>
                 <div className="text-right">

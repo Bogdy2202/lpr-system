@@ -1,6 +1,7 @@
 // src/websocket/handlers/watch.handler.js
 import pool from '../../config/database.js';
 import { verifyToken } from '../../services/auth.service.js';
+import { cameraConnections } from './sdp.handler.js';
 
 // Map pentru a ține evidența conexiunilor per cameră
 // camera_id -> Set of { ws, user_id, type: 'client' | 'ai' }
@@ -76,6 +77,16 @@ export default async function watchHandler(ws, msg, clients) {
       camera_id: camera_id,
       message: 'Se așteaptă conexiunea cu camera...'
     }));
+
+    // 6. Dacă bridge-ul (camera) e deja conectat, cerem re-offer
+    const cameraWs = cameraConnections.get(camera_id);
+    if (cameraWs && cameraWs.readyState === 1) {
+      cameraWs.send(JSON.stringify({
+        action: 'request_offer',
+        camera_id: camera_id
+      }));
+      console.log(`Cerere re-offer trimisă către bridge camera ${camera_id}`);
+    }
 
     console.log(`User ${decoded.username} a început să urmărească camera ${camera_id}`);
 

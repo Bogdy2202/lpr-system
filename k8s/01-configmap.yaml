@@ -16,7 +16,10 @@ data:
   DB_USER: "postgres"
   JWT_EXPIRES: "8h"
   
-  # AI Server
+  # AI Server (runs on host Docker with GPU, not in K8s)
   SIGNALING_URL: "http://signaling-service:8080"
-  AI_URL: "http://ai-service:8000"
-  AI_DEVICE: "cpu"
+  AI_URL: "http://host.minikube.internal:8000"
+  AI_DEVICE: "auto"
+  
+  # LPSR API (remote GPU server, accessed via SSH tunnel locally)
+  LPSR_URL: "http://host.minikube.internal:8001"

@@ -65,18 +65,22 @@ class CRNN(nn.Module):
             nn.BatchNorm2d(512),
             nn.ReLU(inplace=True),
             nn.MaxPool2d((2, 1), (2, 1)),  # Pool doar pe H
+            nn.Dropout2d(0.25),
 
             # Block 5: H6×W80 → H2×W80
             nn.Conv2d(512, 512, 3, padding=1),
             nn.BatchNorm2d(512),
             nn.ReLU(inplace=True),
             nn.MaxPool2d((3, 1), (3, 1)),  # H: 6→2
+            nn.Dropout2d(0.25),
 
             # Block 6: H2×W80 → H1×W80 (final collapse)
             nn.Conv2d(512, 512, (2, 1)),   # Conv cu kernel H=2 → colaps H la 1
             nn.BatchNorm2d(512),
             nn.ReLU(inplace=True),
         )
+
+        self.cnn_dropout = nn.Dropout(0.3)
 
         # ─── BiLSTM ───────────────────────────────────────────
         self.rnn_input_size = 512  # canale din ultimul conv
@@ -103,6 +107,7 @@ class CRNN(nn.Module):
         assert h == 1, f"CNN output height should be 1, got {h}"
         conv = conv.squeeze(2)       # (B, C, W)
         conv = conv.permute(2, 0, 1)  # (W, B, C) = (T, B, C)
+        conv = self.cnn_dropout(conv)
 
         # BiLSTM
         output = self.rnn(conv)  # (T, B, num_classes)

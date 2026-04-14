@@ -22,7 +22,7 @@ export default function AddCameraModal({ onClose, onCameraAdded }: AddCameraModa
   // Form data
   const [name, setName] = useState('');
   const [location, setLocation] = useState('');
-  const [webrtcUrl, setWebrtcUrl] = useState('');
+  const [rtspUrl, setRtspUrl] = useState('');
   const [ip, setIp] = useState('');
   const [isActive, setIsActive] = useState(true);
   
@@ -64,7 +64,7 @@ export default function AddCameraModal({ onClose, onCameraAdded }: AddCameraModa
       const camera = await createCamera({
         name,
         location,
-        webrtc_url: webrtcUrl || undefined,
+        rtsp_url: rtspUrl,
         ip: ip || undefined,
         is_active: isActive,
       });
@@ -190,14 +190,15 @@ export default function AddCameraModal({ onClose, onCameraAdded }: AddCameraModa
 
               <div>
                 <label className="block text-sm font-medium text-gray-300 mb-1">
-                  WebRTC URL
+                  RTSP URL *
                 </label>
                 <input
                   type="text"
-                  value={webrtcUrl}
-                  onChange={(e) => setWebrtcUrl(e.target.value)}
+                  value={rtspUrl}
+                  onChange={(e) => setRtspUrl(e.target.value)}
+                  required
                   className="w-full px-4 py-2 bg-black/50 border border-blue-500/30 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                  placeholder="Ex: wss://camera.example.com/stream"
+                  placeholder="Ex: rtsp://admin:parola@192.168.1.64:554/Streaming/Channels/101"
                 />
               </div>
 
@@ -229,7 +230,7 @@ export default function AddCameraModal({ onClose, onCameraAdded }: AddCameraModa
 
               <button
                 type="submit"
-                disabled={loading || !name || !location}
+                disabled={loading || !name || !location || !rtspUrl}
                 className="w-full py-3 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-colors"
               >
                 {loading ? 'Se creează...' : 'Creează cameră'}

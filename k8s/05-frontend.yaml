@@ -26,7 +26,7 @@ spec:
       containers:
       - name: frontend
         image: bogdy03/lpr-frontend:latest
-        imagePullPolicy: Always
+        imagePullPolicy: Never
         
         ports:
         - containerPort: 3000

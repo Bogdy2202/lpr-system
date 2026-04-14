@@ -1,6 +1,21 @@
 # ================================================
 # LPR System - Signaling Server (Backend)
 # ================================================
+
+# PVC pentru crop-uri salvate
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: signaling-uploads-pvc
+  namespace: lpr-system
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -23,6 +38,10 @@ spec:
       labels:
         app: signaling-server
     spec:
+      hostAliases:
+      - ip: "192.168.49.1"
+        hostnames:
+        - "host.minikube.internal"
       # Anti-affinity: distribute pods pe noduri diferite
       affinity:
         podAntiAffinity:
@@ -40,7 +59,7 @@ spec:
       containers:
       - name: signaling-server
         image: bogdy03/lpr-signaling:latest
-        imagePullPolicy: Always
+        imagePullPolicy: Never
         
         ports:
         - containerPort: 8080
@@ -138,10 +157,15 @@ spec:
         volumeMounts:
         - name: tmp
           mountPath: /tmp
+        - name: uploads
+          mountPath: /app/uploads
       
       volumes:
       - name: tmp
         emptyDir: {}
+      - name: uploads
+        persistentVolumeClaim:
+          claimName: signaling-uploads-pvc
       
       terminationGracePeriodSeconds: 30
 

@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS cameras (
   id SERIAL PRIMARY KEY,
   name VARCHAR(100) NOT NULL,
   webrtc_url VARCHAR(255),                  -- ex: http://192.168.1.100
+  rtsp_url VARCHAR(500),                     -- ex: rtsp://admin:pass@192.168.1.64:554/Streaming/Channels/101
   ip INET,                                   -- tip IP valid PostgreSQL
   location VARCHAR(100),
   is_active BOOLEAN DEFAULT true,
@@ -41,12 +42,32 @@ CREATE TABLE IF NOT EXISTS plate_detections (
   plate_text VARCHAR(20) NOT NULL,
   confidence DECIMAL(5,4),
   image_path VARCHAR(500),                   -- cale la imagine salvată (opțional)
+  vehicle_image_path VARCHAR(500),           -- cale la crop-ul vehiculului
   detected_at TIMESTAMP DEFAULT NOW()
 );
 
 -- Indexuri pentru performanță
 CREATE INDEX IF NOT EXISTS idx_camera_detected ON plate_detections(camera_id, detected_at);
 CREATE INDEX IF NOT EXISTS idx_plate ON plate_detections(plate_text);
+
+-- 5. Detecții LPSR AI (Super Resolution)
+CREATE TABLE IF NOT EXISTS lpsr_detections (
+  id BIGSERIAL PRIMARY KEY,
+  user_id INT REFERENCES users(id) ON DELETE SET NULL,
+  plate_hr VARCHAR(20),                      -- OCR pe imaginea originală
+  plate_sr VARCHAR(20),                      -- OCR pe imaginea super-resolved
+  confidence_hr DECIMAL(5,4),
+  confidence_sr DECIMAL(5,4),
+  source_type VARCHAR(20) DEFAULT 'image' CHECK (source_type IN ('image', 'video')),
+  video_timestamp DECIMAL(10,2),             -- timestamp-ul frame-ului din video (sec)
+  original_filename VARCHAR(255),
+  crop_image_path VARCHAR(500),              -- calea relativă la crop-ul original salvat
+  image_sr_base64 TEXT,                      -- imaginea SR encodată base64
+  created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_lpsr_user ON lpsr_detections(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_lpsr_plate ON lpsr_detections(plate_sr);
 
 -- ===============================================
 -- DATE DE TEST (parola tuturor: admin123)
