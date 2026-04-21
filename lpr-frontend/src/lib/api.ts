@@ -112,15 +112,18 @@ export interface PlateDetectionWithCamera extends PlateDetection {
   camera_id: number;
 }
 
-export async function getAllDetections(limit = 50): Promise<PlateDetectionWithCamera[]> {
-  const res = await fetchWithAuth(`/api/cameras/all/detections?limit=${limit}`);
+export async function getAllDetections(limit = 50, offset = 0, search = '', cameraId?: number): Promise<{ detections: PlateDetectionWithCamera[]; total: number }> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (search) params.append('search', search);
+  if (cameraId) params.append('camera_id', String(cameraId));
+  const res = await fetchWithAuth(`/api/cameras/all/detections?${params}`);
   const data = await res.json();
   
   if (!res.ok) {
     throw new Error(data.error || 'Eroare la încărcarea detecțiilor');
   }
   
-  return data.detections;
+  return data;
 }
 
 // ==================== Auth API (backup pentru REST) ====================
@@ -384,6 +387,9 @@ export interface FrameDetection {
   plate_text: string;
   confidence: number;
   bbox: number[];
+  plate_bbox?: number[];
+  straightened_crop_base64?: string;
+  vehicle_crop_base64?: string;
 }
 
 export interface VehicleDetection {
@@ -464,13 +470,17 @@ export async function getAllJobs(): Promise<Record<string, JobStatus>> {
 // Trimite un frame de webcam pentru procesare
 export async function processWebcamFrame(
   blob: Blob,
-  cameraId: number
+  cameraId: number,
+  srMode: boolean = false
 ): Promise<{ detections: FrameDetection[]; vehicles: VehicleDetection[]; count: number }> {
   const token = getToken();
   const formData = new FormData();
   formData.append('file', blob, 'frame.jpg');
 
-  const res = await fetch(`${API_URL}/api/ai/process/frame?camera_id=${cameraId}`, {
+  const params = new URLSearchParams({ camera_id: String(cameraId) });
+  if (srMode) params.append('sr_mode', 'true');
+
+  const res = await fetch(`${API_URL}/api/ai/process/frame?${params}`, {
     method: 'POST',
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     body: formData,
@@ -631,8 +641,10 @@ export async function saveLpsrDetectionsBatch(detections: SaveLpsrDetectionParam
   return data;
 }
 
-export async function getLpsrDetections(limit = 50, offset = 0): Promise<{ detections: LpsrDetection[]; total: number }> {
-  const res = await fetchWithAuth(`/api/lpsr/detections?limit=${limit}&offset=${offset}`);
+export async function getLpsrDetections(limit = 50, offset = 0, search = ''): Promise<{ detections: LpsrDetection[]; total: number }> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (search) params.append('search', search);
+  const res = await fetchWithAuth(`/api/lpsr/detections?${params}`);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Eroare la încărcarea detecțiilor LPSR');
   return data;

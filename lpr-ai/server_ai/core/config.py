@@ -27,6 +27,9 @@ CRNN_IMG_H = 96
 PLATE_CONF_THRESHOLD = float(os.environ.get('PLATE_CONF_THRESHOLD', '0.20'))
 DEVICE = os.environ.get('AI_DEVICE', 'auto')
 
+WPODNET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'WPODNet-Pytorch')
+WPOD_MODEL_PATH = os.path.join(WPODNET_DIR, 'weights', 'wpodnet.pth')
+
 # Debug: save plate crops to this dir
 CROP_DEBUG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'crop_debug_live')
 os.makedirs(CROP_DEBUG_DIR, exist_ok=True)

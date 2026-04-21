@@ -28,6 +28,8 @@ interface PlateDetectionResult {
   confidence: number;
   bbox: number[];
   cropDataUrl?: string;
+  vehicleCropDataUrl?: string;
+  originalPlateDataUrl?: string;
   lpsrResult?: LpsrResult;
 }
 
@@ -50,6 +52,12 @@ export default function EnhancePage() {
   const [preview, setPreview] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<LpsrResult | null>(null);
+  const [straightPreview, setStraightPreview] = useState<string | null>(null);
+
+  const [vehiclePreview, setVehiclePreview] = useState<string | null>(null);
+  const [vehicleCropPreview, setVehicleCropPreview] = useState<string | null>(null);
+  const [annotatedPreview, setAnnotatedPreview] = useState<string | null>(null);
+  const [detectedPlateText, setDetectedPlateText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // ── Video state ──
@@ -117,7 +125,85 @@ export default function EnhancePage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await enhancePlate(file);
+      // 1. Detect vehicle + plate using backend (sr_mode=true)
+      const aiResult = await processWebcamFrame(file, 0, true);
+      
+      if (aiResult.detections.length === 0) {
+        throw new Error('Nu s-a găsit nicio plăcuță în imagine.');
+      }
+      
+      // 2. Take the first detected plate
+      const det = aiResult.detections[0];
+      
+      // Save detected plate text for display
+      setDetectedPlateText(det.plate_text || null);
+      
+      // Show vehicle crop
+      if (det.vehicle_crop_base64) {
+        setVehicleCropPreview("data:image/jpeg;base64," + det.vehicle_crop_base64);
+      }
+      
+      // 3. Draw bounding boxes on the original image
+      if (preview) {
+        const img = new window.Image();
+        img.onload = () => {
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          const ctx = c.getContext('2d')!;
+          ctx.drawImage(img, 0, 0);
+
+          // Draw vehicle bbox (blue)
+          const [vx1, vy1, vx2, vy2] = det.bbox;
+          ctx.strokeStyle = '#3C3CFF';
+          ctx.lineWidth = Math.max(2, Math.round(img.naturalWidth / 400));
+          ctx.strokeRect(vx1, vy1, vx2 - vx1, vy2 - vy1);
+
+          // Draw plate bbox (green) + plate text
+          const plateBbox = det.plate_bbox || null;
+          if (plateBbox) {
+            const [px1, py1, px2, py2] = plateBbox;
+            ctx.strokeStyle = '#00FF00';
+            ctx.lineWidth = Math.max(3, Math.round(img.naturalWidth / 300));
+            ctx.strokeRect(px1, py1, px2 - px1, py2 - py1);
+
+            // Label with plate text
+            const label = det.plate_text || '?????';
+            const fontSize = Math.max(16, Math.round(img.naturalWidth / 50));
+            ctx.font = `bold ${fontSize}px monospace`;
+            const tm = ctx.measureText(label);
+            const labelH = fontSize + 8;
+            const labelY = py1 > labelH + 4 ? py1 - labelH - 2 : py2 + 2;
+            ctx.fillStyle = '#00FF00';
+            ctx.fillRect(px1, labelY, tm.width + 12, labelH);
+            ctx.fillStyle = '#000';
+            ctx.fillText(label, px1 + 6, labelY + fontSize + 1);
+          }
+
+          setAnnotatedPreview(c.toDataURL('image/jpeg', 0.92));
+        };
+        img.src = preview;
+      }
+      
+      // Show straightened plate crop (from WPODNet on vehicle crop)
+      let cropToEnhance = file;
+      if (det.straightened_crop_base64) {
+        const byteString = atob(det.straightened_crop_base64);
+        const ab = new ArrayBuffer(byteString.length);
+        const ia = new Uint8Array(ab);
+        for (let i = 0; i < byteString.length; i++) {
+            ia[i] = byteString.charCodeAt(i);
+        }
+        cropToEnhance = new File([ab], "straightened.jpg", { type: "image/jpeg" });
+        setStraightPreview("data:image/jpeg;base64," + det.straightened_crop_base64);
+        
+        if (det.vehicle_crop_base64) {
+          setVehiclePreview("data:image/jpeg;base64," + det.vehicle_crop_base64);
+        }
+      }
+
+      // 4. Send ONLY the straightened plate crop to LPSR
+      const res = await enhancePlate(cropToEnhance);
       setResult(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Eroare la procesare');
@@ -130,6 +216,10 @@ export default function EnhancePage() {
     setFile(null);
     setPreview(null);
     setResult(null);
+    setStraightPreview(null);
+    setVehicleCropPreview(null);
+    setAnnotatedPreview(null);
+    setDetectedPlateText(null);
     setError(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   }
@@ -310,7 +400,7 @@ export default function EnhancePage() {
 
         // Step 2: Send frame to AI server for plate detection
         setVideoProgress({ current: i, total: totalFrames, step: 'Detectare plăcuțe...' });
-        const aiResult = await processWebcamFrame(frameBlob, 0);
+        const aiResult = await processWebcamFrame(frameBlob, 0, true);
 
         const plateDetections: PlateDetectionResult[] = [];
 
@@ -322,29 +412,56 @@ export default function EnhancePage() {
             step: `LPSR ${aiResult.detections.length} plăcuțe...`,
           });
 
-          const crops = aiResult.detections.map(det => ({
-            det,
-            cropResult: cropPlateFromCanvas(canvas, det.bbox),
-          }));
+          const cropsPromises = aiResult.detections.map(async (det) => {
+            let cropResult;
+            let file;
+            let cropDataUrl;
+            
+            if (det.straightened_crop_base64) {
+              const byteString = atob(det.straightened_crop_base64);
+              const ab = new ArrayBuffer(byteString.length);
+              const ia = new Uint8Array(ab);
+              for (let i = 0; i < byteString.length; i++) {
+                  ia[i] = byteString.charCodeAt(i);
+              }
+              file = new File([ab], "straightened.jpg", { type: "image/jpeg" });
+              cropDataUrl = "data:image/jpeg;base64," + det.straightened_crop_base64;
+              cropResult = { file, dataUrl: cropDataUrl };
+            } else {
+              cropResult = cropPlateFromCanvas(canvas, det.bbox);
+              if (cropResult) {
+                file = cropResult.file;
+                cropDataUrl = cropResult.dataUrl;
+              }
+            }
+            return { det, cropResult, file, cropDataUrl };
+          });
+          const crops = await Promise.all(cropsPromises);
 
-          const lpsrPromises = crops.map(async ({ det, cropResult }) => {
+          const lpsrPromises = crops.map(async ({ det, cropResult, file, cropDataUrl }) => {
             let lpsrResult: LpsrResult | undefined;
-            let cropDataUrl: string | undefined;
 
-            if (cropResult) {
-              cropDataUrl = cropResult.dataUrl;
+            if (file) {
               try {
-                lpsrResult = await enhancePlate(cropResult.file);
+                lpsrResult = await enhancePlate(file);
               } catch {
                 // LPSR failed for this crop
               }
             }
+
+            const vehicleCropDataUrl = det.vehicle_crop_base64
+              ? "data:image/jpeg;base64," + det.vehicle_crop_base64
+              : undefined;
+
+            const originalPlateDataUrl = undefined;
 
             return {
               plate_text: det.plate_text,
               confidence: det.confidence,
               bbox: det.bbox,
               cropDataUrl,
+              vehicleCropDataUrl,
+              originalPlateDataUrl,
               lpsrResult,
             } as PlateDetectionResult;
           });
@@ -564,9 +681,16 @@ export default function EnhancePage() {
             {/* Results */}
             {result && (
               <div className="mt-6 space-y-6 animate-fadeIn">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Detected plate text + OCR results */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="bg-gray-900/80 rounded-xl p-6 border border-green-500/30">
+                    <h3 className="text-sm text-green-400 uppercase tracking-wide mb-2">Detectare Plăcuță</h3>
+                    <p className="text-3xl font-mono font-bold text-green-400 tracking-widest">
+                      {detectedPlateText || '—'}
+                    </p>
+                  </div>
                   <div className="bg-gray-900/80 rounded-xl p-6 border border-gray-800">
-                    <h3 className="text-sm text-gray-500 uppercase tracking-wide mb-2">OCR Original</h3>
+                    <h3 className="text-sm text-gray-500 uppercase tracking-wide mb-2">OCR Original (LPSR)</h3>
                     <p className="text-3xl font-mono font-bold text-white tracking-widest">
                       {result.plate_hr || '—'}
                     </p>
@@ -578,14 +702,39 @@ export default function EnhancePage() {
                     </p>
                   </div>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="bg-gray-900/80 rounded-xl p-6 border border-gray-800">
-                    <h3 className="text-sm text-gray-500 uppercase tracking-wide mb-3">Imagine Originală</h3>
-                    {preview && <img src={preview} alt="Original" className="w-full rounded-lg" />}
+                {/* Annotated original image (with vehicle + plate bboxes) */}
+                <div className="bg-gray-900/80 rounded-xl p-6 border border-gray-800">
+                  <h3 className="text-sm text-gray-500 uppercase tracking-wide mb-3">
+                    Imagine Originală — Detecții
+                    <span className="ml-3 text-xs text-gray-600">
+                      <span className="inline-block w-3 h-1 bg-blue-500 mr-1 align-middle rounded"></span>Vehicul
+                      <span className="inline-block w-3 h-1 bg-green-500 ml-3 mr-1 align-middle rounded"></span>Plăcuță
+                    </span>
+                  </h3>
+                  {(annotatedPreview || preview) && (
+                    <img src={annotatedPreview || preview!} alt="Annotated" className="w-full h-auto object-cover rounded-lg" />
+                  )}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="bg-gray-900/80 rounded-xl p-6 border border-yellow-500/30">
+                    <h3 className="text-sm text-yellow-400 uppercase tracking-wide mb-3">Crop Vehicul (YOLO)</h3>
+                    {vehicleCropPreview ? (
+                      <img src={vehicleCropPreview} alt="Vehicle Crop" className="w-full h-auto object-cover rounded-lg border-2 border-yellow-700" />
+                    ) : (
+                      <div className="text-gray-500 text-sm">Nu s-a detectat vehiculul</div>
+                    )}
+                  </div>
+                  <div className="bg-gray-900/80 rounded-xl p-6 border border-green-500/30">
+                    <h3 className="text-sm text-green-400 uppercase tracking-wide mb-3">Plăcuță Straightened</h3>
+                    {straightPreview ? (
+                      <img src={straightPreview} alt="Straightened Crop" className="w-full h-auto object-cover rounded-lg border-2 border-green-700" />
+                    ) : (
+                      <div className="text-gray-500 text-sm">Nu s-a putut îndrepta plăcuța</div>
+                    )}
                   </div>
                   <div className="bg-gray-900/80 rounded-xl p-6 border border-blue-500/30">
-                    <h3 className="text-sm text-blue-400 uppercase tracking-wide mb-3">Imagine Îmbunătățită (SR)</h3>
-                    <img src={`data:image/png;base64,${result.image}`} alt="Enhanced" className="w-full rounded-lg" />
+                    <h3 className="text-sm text-blue-400 uppercase tracking-wide mb-3">Plăcuță Super Resolution (LPSR)</h3>
+                    <img src={`data:image/png;base64,${result.image}`} alt="Enhanced" className="w-full h-auto object-cover rounded-lg shadow-[0_0_15px_rgba(59,130,246,0.3)]" />
                   </div>
                 </div>
                 <div className="flex justify-center gap-4">
@@ -889,34 +1038,53 @@ export default function EnhancePage() {
                                 </div>
                               )}
                             </div>
-                            {(det.lpsrResult?.image || det.cropDataUrl) && (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                  <p className="text-xs text-gray-500 mb-1">Crop Original</p>
-                                  {det.cropDataUrl ? (
-                                    <img
-                                      src={det.cropDataUrl}
-                                      alt="Crop original"
-                                      className="w-full rounded-lg bg-gray-900"
-                                    />
-                                  ) : (
-                                    <div className="bg-gray-900 rounded-lg p-2 flex items-center justify-center min-h-[60px]">
-                                      <span className="text-gray-600 text-xs">Crop indisponibil</span>
-                                    </div>
-                                  )}
-                                </div>
-                                {det.lpsrResult?.image && (
-                                <div>
-                                  <p className="text-xs text-purple-400 mb-1">Imagine Super Resolution</p>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                              {/* Vehicle Crop */}
+                              <div>
+                                <p className="text-xs text-yellow-400 mb-1">Crop Vehicul</p>
+                                {det.vehicleCropDataUrl ? (
+                                  <img
+                                    src={det.vehicleCropDataUrl}
+                                    alt="Vehicle crop"
+                                    className="w-full rounded-lg bg-gray-900 border border-yellow-700"
+                                  />
+                                ) : (
+                                  <div className="bg-gray-900 rounded-lg p-2 flex items-center justify-center min-h-[60px]">
+                                    <span className="text-gray-600 text-xs">Crop indisponibil</span>
+                                  </div>
+                                )}
+                              </div>
+                              {/* Straightened Plate Crop (WPODNet) */}
+                              <div>
+                                <p className="text-xs text-green-400 mb-1">Plăcuță Straightened (WPODNet)</p>
+                                {det.cropDataUrl ? (
+                                  <img
+                                    src={det.cropDataUrl}
+                                    alt="Straightened plate"
+                                    className="w-full rounded-lg bg-gray-900 border border-green-700"
+                                  />
+                                ) : (
+                                  <div className="bg-gray-900 rounded-lg p-2 flex items-center justify-center min-h-[60px]">
+                                    <span className="text-gray-600 text-xs">Crop indisponibil</span>
+                                  </div>
+                                )}
+                              </div>
+                              {/* Super Resolution Crop (LPSR) */}
+                              <div>
+                                <p className="text-xs text-purple-400 mb-1">Super Resolution (LPSR)</p>
+                                {det.lpsrResult?.image ? (
                                   <img
                                     src={`data:image/png;base64,${det.lpsrResult.image}`}
                                     alt="Enhanced plate"
-                                    className="w-full rounded-lg bg-gray-900"
+                                    className="w-full rounded-lg bg-gray-900 border border-purple-700 shadow-[0_0_10px_rgba(147,51,234,0.2)]"
                                   />
-                                </div>
+                                ) : (
+                                  <div className="bg-gray-900 rounded-lg p-2 flex items-center justify-center min-h-[60px]">
+                                    <span className="text-gray-600 text-xs">LPSR indisponibil</span>
+                                  </div>
                                 )}
                               </div>
-                            )}
+                            </div>
                             {!det.lpsrResult && (
                               <p className="text-xs text-yellow-500/70 italic">LPSR nu a putut procesa acest crop</p>
                             )}

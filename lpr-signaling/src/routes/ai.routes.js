@@ -121,7 +121,10 @@ router.get('/video/:jobId', (req, res) => {
 // POST /api/ai/process/frame - Proxy frame webcam la AI Server
 router.post('/process/frame', authenticateToken, (req, res) => {
   const cameraId = req.query.camera_id || req.headers['x-camera-id'] || '1';
-  const targetUrl = new URL(`/process/frame?camera_id=${encodeURIComponent(cameraId)}`, AI_URL);
+  const srMode = req.query.sr_mode || '';
+  const qs = new URLSearchParams({ camera_id: cameraId });
+  if (srMode) qs.append('sr_mode', srMode);
+  const targetUrl = new URL(`/process/frame?${qs}`, AI_URL);
 
   const proxyReq = http.request(
     {

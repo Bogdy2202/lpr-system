@@ -9,13 +9,20 @@ import torch.nn as nn
 import numpy as np
 import cv2
 
-from .config import CRNN_MODEL_PATH, CRNN_IMG_W, CRNN_IMG_H, DEVICE, YOLO_VEHICLE_MODEL, YOLO_PLATE_MODEL
+from .config import CRNN_MODEL_PATH, CRNN_IMG_W, CRNN_IMG_H, DEVICE, YOLO_VEHICLE_MODEL, YOLO_PLATE_MODEL, WPODNET_DIR, WPOD_MODEL_PATH
 
 logger = logging.getLogger("lpr-ai")
 
 # Insert ocr_model into path for CRNN imports
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'ocr_model'))
 from model import CRNN, NUM_CLASSES, decode_batch  # noqa: E402
+
+# Insert WPODNet path
+sys.path.insert(0, WPODNET_DIR)
+try:
+    from wpodnet import Predictor, load_wpodnet_from_checkpoint
+except ImportError as e:
+    logger.warning(f"Eroare WPODNet (modulul nu a putut fi importat): {e}")
 
 try:
     from ultralytics import YOLO
@@ -67,13 +74,29 @@ class CRNNReader:
 model_vehicule = None
 model_placute = None
 reader = None
+wpod_predictor = None
 
 
 def load_models():
     """Load all AI models. Called once at startup."""
-    global model_vehicule, model_placute, reader
+    global model_vehicule, model_placute, reader, wpod_predictor
     logger.info("Loading AI models...")
     model_vehicule = YOLO(YOLO_VEHICLE_MODEL)
     model_placute = YOLO(YOLO_PLATE_MODEL)
     reader = CRNNReader(CRNN_MODEL_PATH)
+
+    # Load WPODNet
+    try:
+        from wpodnet import Predictor, load_wpodnet_from_checkpoint
+        if os.path.exists(WPOD_MODEL_PATH):
+            device_str = DEVICE if DEVICE != 'auto' else ('cuda' if torch.cuda.is_available() else 'cpu')
+            wpod = load_wpodnet_from_checkpoint(WPOD_MODEL_PATH).to(device_str)
+            wpod.eval()
+            wpod_predictor = Predictor(wpod)
+            logger.info("WPODNet loaded successfully")
+        else:
+            logger.warning(f"WPODNet weights not found: {WPOD_MODEL_PATH}")
+    except Exception as e:
+        logger.warning(f"Failed to load WPODNet: {e}")
+
     logger.info("All models loaded successfully")

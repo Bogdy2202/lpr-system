@@ -45,21 +45,48 @@ router.get('/', authMiddleware, async (req, res) => {
 // GET /api/cameras/all/detections - Toate detecțiile pentru camerele utilizatorului
 // IMPORTANT: Această rută trebuie să fie ÎNAINTE de /:id pentru a nu fi interceptată
 router.get('/all/detections', authMiddleware, async (req, res) => {
-  const limit = parseInt(req.query.limit) || 50;
+  const limit = Math.min(parseInt(req.query.limit) || 50, 200);
+  const offset = parseInt(req.query.offset) || 0;
+  const search = (req.query.search || '').trim();
+  const cameraId = req.query.camera_id ? parseInt(req.query.camera_id) : null;
   
   try {
+    const params = [req.user.user_id];
+    let where = 'WHERE cp.user_id = $1';
+    let idx = 2;
+
+    if (search) {
+      where += ` AND pd.plate_text ILIKE $${idx}`;
+      params.push(`%${search}%`);
+      idx++;
+    }
+    if (cameraId) {
+      where += ` AND c.id = $${idx}`;
+      params.push(cameraId);
+      idx++;
+    }
+
+    const countResult = await pool.query(
+      `SELECT COUNT(*) FROM plate_detections pd
+       JOIN cameras c ON pd.camera_id = c.id
+       JOIN camera_permissions cp ON cp.camera_id = c.id
+       ${where}`,
+      params
+    );
+
+    params.push(limit, offset);
     const result = await pool.query(
       `SELECT pd.id, pd.plate_text, pd.confidence, pd.image_path, pd.vehicle_image_path, pd.detected_at, c.name as camera_name, c.id as camera_id
        FROM plate_detections pd
        JOIN cameras c ON pd.camera_id = c.id
        JOIN camera_permissions cp ON cp.camera_id = c.id
-       WHERE cp.user_id = $1
+       ${where}
        ORDER BY pd.detected_at DESC
-       LIMIT $2`,
-      [req.user.user_id, limit]
+       LIMIT $${idx} OFFSET $${idx + 1}`,
+      params
     );
 
-    res.json({ detections: result.rows });
+    res.json({ detections: result.rows, total: parseInt(countResult.rows[0].count) });
   } catch (err) {
     console.error('Eroare toate detecțiile:', err);
     res.status(500).json({ error: 'Eroare server' });

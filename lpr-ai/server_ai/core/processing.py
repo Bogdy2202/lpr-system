@@ -4,9 +4,79 @@ core/processing.py — Image preprocessing & plate classification utilities
 import re
 import cv2
 import numpy as np
+import logging
+from PIL import Image
 from collections import Counter
 
 from .config import JUDETE_RO, JUDETE_NUMERE
+from . import models  # Accesam wpod_predictor la runtime
+
+logger = logging.getLogger(__name__)
+
+
+def order_points(pts):
+    rect = np.zeros((4, 2), dtype="float32")
+    x_sorted = pts[np.argsort(pts[:, 0])]
+    left_most = x_sorted[:2]
+    right_most = x_sorted[2:]
+    left_most = left_most[np.argsort(left_most[:, 1])]
+    rect[0] = left_most[0]  # TL
+    rect[3] = left_most[1]  # BL
+    right_most = right_most[np.argsort(right_most[:, 1])]
+    rect[1] = right_most[0]  # TR
+    rect[2] = right_most[1]  # BR
+    return rect
+
+
+def align_plate_wpod(img_bgr, width=320, height=96):
+    """
+    Foloseste WPODNet pentru a detecta si decupa placuta din imaginea data.
+    Returneaza (warped_image, bounds) sau (None, None) daca nu gaseste placuta.
+    """
+    if models.wpod_predictor is None:
+        return None, None
+
+    def _try_wpod(crop, conf_threshold=0.35):
+        """Ruleaza WPODNet pe un crop. Returneaza (warped, bounds) sau (None, None)."""
+        rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+        pil = Image.fromarray(rgb)
+        try:
+            pred = models.wpod_predictor.predict(pil, scaling_ratio=1)
+            logger.info(f"  WPODNet confidence={pred.confidence:.4f} (threshold={conf_threshold}), crop={crop.shape}")
+            if pred.confidence < conf_threshold:
+                return None, None
+                return None, None
+            rect = order_points(np.array(pred.bounds))
+            dst = np.array([[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]], dtype="float32")
+            M = cv2.getPerspectiveTransform(rect, dst)
+            warped = cv2.warpPerspective(crop, M, (width, height))
+            return warped, rect
+        except Exception:
+            return None, None
+
+    # Normalize: resize so longest side ~ 600px for consistent WPODNet input
+    h, w = img_bgr.shape[:2]
+    max_side = max(h, w)
+    if max_side > 700:
+        scale = 600.0 / max_side
+        img_resized = cv2.resize(img_bgr, (int(w * scale), int(h * scale)))
+    else:
+        img_resized = img_bgr
+
+    # Try 1: full vehicle crop
+    result, bounds = _try_wpod(img_resized)
+    if result is not None:
+        return result, bounds
+
+    # Try 2: bottom half of vehicle (plates are usually at the bottom)
+    rh, rw = img_resized.shape[:2]
+    bottom_half = img_resized[rh // 2:, :]
+    if bottom_half.shape[0] > 20 and bottom_half.shape[1] > 20:
+        result, bounds = _try_wpod(bottom_half, conf_threshold=0.25)
+        if result is not None:
+            return result, bounds
+
+    return None, None
 
 
 def preprocess_plate(plate_img):

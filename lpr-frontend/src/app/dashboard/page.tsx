@@ -85,7 +85,7 @@ export default function DashboardPage() {
           getAllDetections(20)
         ]);
         setCameras(camerasData);
-        setRecentDetections(detectionsData);
+        setRecentDetections(detectionsData.detections);
       } catch (err) {
         if (err instanceof Error) {
           setError(err.message);

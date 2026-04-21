@@ -112,20 +112,32 @@ router.post('/detections/batch', authenticateToken, async (req, res) => {
 router.get('/detections', authenticateToken, async (req, res) => {
   const limit = Math.min(parseInt(req.query.limit) || 50, 200);
   const offset = parseInt(req.query.offset) || 0;
+  const search = (req.query.search || '').trim();
 
   try {
+    const params = [req.user.user_id];
+    let where = 'WHERE user_id = $1';
+    let idx = 2;
+
+    if (search) {
+      where += ` AND (plate_hr ILIKE $${idx} OR plate_sr ILIKE $${idx})`;
+      params.push(`%${search}%`);
+      idx++;
+    }
+
+    const countResult = await pool.query(
+      `SELECT COUNT(*) FROM lpsr_detections ${where}`,
+      params
+    );
+
+    params.push(limit, offset);
     const result = await pool.query(
       `SELECT id, plate_hr, plate_sr, source_type, video_timestamp, original_filename, crop_image_path, image_sr_base64, created_at
        FROM lpsr_detections
-       WHERE user_id = $1
+       ${where}
        ORDER BY created_at DESC
-       LIMIT $2 OFFSET $3`,
-      [req.user.user_id, limit, offset]
-    );
-
-    const countResult = await pool.query(
-      'SELECT COUNT(*) FROM lpsr_detections WHERE user_id = $1',
-      [req.user.user_id]
+       LIMIT $${idx} OFFSET $${idx + 1}`,
+      params
     );
 
     res.json({
