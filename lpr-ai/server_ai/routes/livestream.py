@@ -17,7 +17,7 @@ from fastapi.responses import StreamingResponse
 
 from ..core.config import PLATE_CONF_THRESHOLD, CROP_DEBUG_DIR
 from ..core import models as ai_models
-from ..core.processing import deskew_plate, preprocess_plate, clasifica_placuta, get_best_result, compute_crop_quality, format_label
+from ..core.processing import deskew_plate, preprocess_plate, clasifica_placuta, get_best_result, compute_crop_quality, format_label, normalize_plate_ro
 from ..core.detection import send_detection, get_device_for_yolo
 
 logger = logging.getLogger("lpr-ai")
@@ -331,7 +331,7 @@ def _stream_worker(original_url: str, camera_id: int, job_id: str):
                             crop_raw = p_data['crop']
 
                             crop_clean = preprocess_plate(crop_raw)
-                            text = ai_models.reader.predict(crop_clean)
+                            text = normalize_plate_ro(ai_models.reader.predict(crop_clean))
 
                             # Save every crop for debugging
                             _save_crop_debug(crop_raw, crop_clean, text,
@@ -394,7 +394,7 @@ def _stream_worker(original_url: str, camera_id: int, job_id: str):
                                 up_crop = upscaled[uy1c:uy2c, ux1c:ux2c]
                                 if up_crop.size > 0 and up_crop.shape[0] > 8 and up_crop.shape[1] > 20:
                                     crop_clean = preprocess_plate(up_crop)
-                                    text = ai_models.reader.predict(crop_clean)
+                                    text = normalize_plate_ro(ai_models.reader.predict(crop_clean))
 
                                     # Save every upscaled crop for debugging
                                     _save_crop_debug(up_crop, crop_clean, text,

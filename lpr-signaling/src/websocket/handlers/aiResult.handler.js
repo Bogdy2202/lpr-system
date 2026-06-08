@@ -4,22 +4,20 @@ import path from 'path';
 import pool from '../../config/database.js';
 import { getWatchersForCamera } from './watch.handler.js';
 
-const MULTIMEDIA_DIR = path.join(process.cwd(), 'uploads', 'multimedia');
-if (!fs.existsSync(MULTIMEDIA_DIR)) {
-  fs.mkdirSync(MULTIMEDIA_DIR, { recursive: true });
-}
+const UPLOADS_DIR = path.join(process.cwd(), 'uploads');
 
-function saveCropToMultimedia(base64Data, plateText, cameraId, prefix = '') {
+// type: 'plates' | 'vehicles'
+function saveCropForCamera(base64Data, cameraId, plateText, type) {
   try {
+    const dir = path.join(UPLOADS_DIR, 'cameras', String(cameraId), type);
+    fs.mkdirSync(dir, { recursive: true });
     const safePlate = plateText.replace(/[^A-Za-z0-9]/g, '_');
     const ts = new Date().toISOString().replace(/[:.]/g, '-');
-    const filename = `${prefix}${safePlate}_cam${cameraId}_${ts}.jpg`;
-    const filePath = path.join(MULTIMEDIA_DIR, filename);
-    const buffer = Buffer.from(base64Data, 'base64');
-    fs.writeFileSync(filePath, buffer);
-    return `multimedia/${filename}`;
+    const filename = `${safePlate}_${ts}.jpg`;
+    fs.writeFileSync(path.join(dir, filename), Buffer.from(base64Data, 'base64'));
+    return `cameras/${cameraId}/${type}/${filename}`;
   } catch (err) {
-    console.error('Eroare salvare crop multimedia:', err);
+    console.error('Eroare salvare crop camera:', err);
     return null;
   }
 }
@@ -33,14 +31,14 @@ export default async function aiResultHandler(msg, wss) {
   }
 
   try {
-    // 1. Salvăm crop-urile în multimedia (dacă există)
+    // 1. Salvăm crop-urile în folderul camerei
     let savedPath = image_path || null;
     let vehiclePath = null;
     if (crop_image_base64) {
-      savedPath = saveCropToMultimedia(crop_image_base64, plate_text, camera_id, 'plate_');
+      savedPath = saveCropForCamera(crop_image_base64, camera_id, plate_text, 'plates');
     }
     if (vehicle_image_base64) {
-      vehiclePath = saveCropToMultimedia(vehicle_image_base64, plate_text, camera_id, 'vehicle_');
+      vehiclePath = saveCropForCamera(vehicle_image_base64, camera_id, plate_text, 'vehicles');
     }
 
     // 2. Salvăm detecția în baza de date
@@ -85,14 +83,14 @@ export async function handleAiResultHttp(req, res) {
   }
 
   try {
-    // Salvăm crop-urile în multimedia (dacă există)
+    // Salvăm crop-urile în folderul camerei
     let savedPath = image_path || null;
     let vehiclePath = null;
     if (crop_image_base64) {
-      savedPath = saveCropToMultimedia(crop_image_base64, plate_text, camera_id, 'plate_');
+      savedPath = saveCropForCamera(crop_image_base64, camera_id, plate_text, 'plates');
     }
     if (vehicle_image_base64) {
-      vehiclePath = saveCropToMultimedia(vehicle_image_base64, plate_text, camera_id, 'vehicle_');
+      vehiclePath = saveCropForCamera(vehicle_image_base64, camera_id, plate_text, 'vehicles');
     }
 
     const result = await pool.query(

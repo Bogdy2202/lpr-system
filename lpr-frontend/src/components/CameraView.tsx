@@ -238,10 +238,17 @@ export default function CameraView({ camera, onClose }: CameraViewProps) {
         <div className="p-4 border-t border-blue-500/20">
           <h4 className="text-sm font-medium text-gray-400 mb-2">Detecții recente</h4>
           <div className="space-y-2 max-h-40 overflow-y-auto">
-            {recentDetections.map((detection) => (
+            {recentDetections.map((detection) => {
+              const conf = detection.confidence !== null ? Number(detection.confidence) : null;
+              const borderLeft = conf === null ? '' : conf >= 0.8 ? 'border-l-2 border-l-green-500' : conf >= 0.5 ? 'border-l-2 border-l-orange-500' : 'border-l-2 border-l-red-500';
+              const bg = conf === null ? 'bg-blue-500/10' : conf >= 0.8 ? 'bg-green-500/10' : conf >= 0.5 ? 'bg-orange-500/10' : 'bg-red-500/10';
+              const dotColor = conf === null ? 'bg-gray-500' : conf >= 0.8 ? 'bg-green-500' : conf >= 0.5 ? 'bg-orange-500' : 'bg-red-500';
+              const confColor = conf === null ? 'text-gray-400' : conf >= 0.8 ? 'text-green-400' : conf >= 0.5 ? 'text-orange-400' : 'text-red-400';
+              const confLabel = conf === null ? '' : conf >= 0.8 ? 'Sigur' : conf >= 0.5 ? 'Parțial' : 'Nesigur';
+              return (
               <div
                 key={detection.id}
-                className="flex items-center gap-3 bg-blue-500/10 rounded-lg px-3 py-2"
+                className={`flex items-center gap-3 ${bg} ${borderLeft} rounded-lg px-3 py-2`}
               >
                 {detection.image_path && (
                   <img
@@ -255,9 +262,10 @@ export default function CameraView({ camera, onClose }: CameraViewProps) {
                   {detection.plate_text}
                 </span>
                 <div className="text-right">
-                  {detection.confidence && (
-                    <span className="text-xs text-gray-400 block">
-                      {(detection.confidence * 100).toFixed(1)}%
+                  {conf !== null && (
+                    <span className={`text-xs flex items-center gap-1 justify-end ${confColor}`}>
+                      <span className={`w-2 h-2 rounded-full ${dotColor}`}></span>
+                      {(conf * 100).toFixed(1)}% {confLabel}
                     </span>
                   )}
                   <span className="text-xs text-gray-500">
@@ -265,7 +273,8 @@ export default function CameraView({ camera, onClose }: CameraViewProps) {
                   </span>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

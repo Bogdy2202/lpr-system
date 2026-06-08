@@ -21,5 +21,5 @@ data:
   AI_URL: "http://host.minikube.internal:8000"
   AI_DEVICE: "auto"
   
-  # LPSR API (remote GPU server, accessed via SSH tunnel locally)
-  LPSR_URL: "http://host.minikube.internal:8001"
+  # LPSR Super Resolution API — schimba IP:PORT dupa nevoie
+  LPSR_URL: "http://10.13.0.106:8067"

@@ -300,14 +300,33 @@ export default function DashboardPage() {
                 <p className="text-gray-500 text-center py-4">Nicio detecție încă</p>
               ) : (
                 <div className="space-y-2">
-                  {recentDetections.map((detection) => (
+                  {recentDetections.map((detection) => {
+                    const conf = detection.confidence !== null ? Number(detection.confidence) : null;
+                    const borderColor = conf === null ? 'border-blue-500/20'
+                      : conf >= 0.8 ? 'border-green-500/40'
+                      : conf >= 0.5 ? 'border-orange-500/40'
+                      : 'border-red-500/40';
+                    const bgColor = conf === null ? 'bg-blue-500/10'
+                      : conf >= 0.8 ? 'bg-green-500/10'
+                      : conf >= 0.5 ? 'bg-orange-500/10'
+                      : 'bg-red-500/10';
+                    const dotColor = conf === null ? 'bg-gray-500'
+                      : conf >= 0.8 ? 'bg-green-500'
+                      : conf >= 0.5 ? 'bg-orange-500'
+                      : 'bg-red-500';
+                    const confLabel = conf === null ? '' : conf >= 0.8 ? 'Sigur' : conf >= 0.5 ? 'Parțial' : 'Nesigur';
+                    const confColor = conf === null ? 'text-gray-500'
+                      : conf >= 0.8 ? 'text-green-400'
+                      : conf >= 0.5 ? 'text-orange-400'
+                      : 'text-red-400';
+                    return (
                     <div
                       key={detection.id}
-                      className="bg-blue-500/10 rounded-lg px-3 py-2 animate-fadeIn cursor-pointer hover:bg-blue-500/20 transition-colors"
+                      className={`${bgColor} border ${borderColor} rounded-lg px-3 py-2 animate-fadeIn cursor-pointer hover:brightness-125 transition-all`}
                       onClick={() => setSelectedDetection(detection)}
                     >
                       {detection.image_path && (
-                        <div className="mb-2 rounded overflow-hidden border border-blue-500/20">
+                        <div className="mb-2 rounded overflow-hidden border border-gray-700/50">
                           <img
                             src={`${API_URL}/uploads/${detection.image_path}`}
                             alt={detection.plate_text}
@@ -326,11 +345,14 @@ export default function DashboardPage() {
                           </span>
                         )}
                       </div>
-                      <div className="flex justify-between text-xs text-gray-500 mt-1">
-                        {detection.confidence && (
-                          <span>{(Number(detection.confidence) * 100).toFixed(1)}%</span>
-                        )}
-                        <span>
+                      <div className="flex justify-between items-center text-xs mt-1">
+                        {conf !== null ? (
+                          <span className={`flex items-center gap-1 ${confColor}`}>
+                            <span className={`w-2 h-2 rounded-full ${dotColor}`}></span>
+                            {(conf * 100).toFixed(1)}% {confLabel}
+                          </span>
+                        ) : <span></span>}
+                        <span className="text-gray-500">
                           {new Date(detection.detected_at).toLocaleString('ro-RO', {
                             day: '2-digit',
                             month: '2-digit',
@@ -340,7 +362,8 @@ export default function DashboardPage() {
                         </span>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

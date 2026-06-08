@@ -7,7 +7,7 @@ from typing import Optional
 
 from ..core.config import PLATE_CONF_THRESHOLD
 from ..core import models as ai_models
-from ..core.processing import deskew_plate, align_plate_wpod
+from ..core.processing import deskew_plate, align_plate_wpod, normalize_plate_ro
 from ..core.detection import send_detection, get_device_for_yolo
 
 router = APIRouter()
@@ -59,6 +59,7 @@ async def process_frame(camera_id: int = 1, sr_mode: bool = False, file: UploadF
             if vehicle_crop.size > 0 and vehicle_crop.shape[0] > 20 and vehicle_crop.shape[1] > 20:
                 try:
                     plate_bbox_abs = None  # plate bbox in original frame coords
+                    plate_conf = None      # confidence from plate detector (not vehicle)
                     
                     # Try 1: WPODNet on vehicle crop
                     crop_clean, bounds = align_plate_wpod(vehicle_crop)
@@ -76,6 +77,7 @@ async def process_frame(camera_id: int = 1, sr_mode: bool = False, file: UploadF
                         # Take the best plate detection
                         p_box = plate_results[0].boxes[0]
                         px1, py1, px2, py2 = map(int, p_box.xyxy[0])
+                        plate_conf = round(float(p_box.conf[0]), 3)
                         # plate bbox in original frame coords
                         plate_bbox_abs = [vL + px1, vT + py1, vL + px2, vT + py2]
                         
@@ -90,7 +92,7 @@ async def process_frame(camera_id: int = 1, sr_mode: bool = False, file: UploadF
                             continue
                         
                         crop_clean = deskew_plate(plate_crop)
-                        logger.info(f"  YOLO plate fallback: found plate, crop={crop_clean.shape}")
+                        logger.info(f"  YOLO plate fallback: found plate conf={plate_conf}, crop={crop_clean.shape}")
                     else:
                         logger.info(f"  WPODNet: plate found! crop={crop_clean.shape}")
                         # Compute plate bbox from WPODNet bounds (4 corner points relative to vehicle crop)
@@ -110,11 +112,11 @@ async def process_frame(camera_id: int = 1, sr_mode: bool = False, file: UploadF
                             by2 = int(min(h_vc, pts[:, 1].max()))
                             plate_bbox_abs = [vL + bx1, vT + by1, vL + bx2, vT + by2]
                     
-                    text = ai_models.reader.predict(crop_clean)
+                    text = normalize_plate_ro(ai_models.reader.predict(crop_clean))
                     
                     det_obj = {
                         "plate_text": text if text else "?????",
-                        "confidence": veh["confidence"],
+                        "confidence": plate_conf,  # None for WPODNet (no plate conf), float for YOLO fallback
                         "bbox": veh["bbox"],
                     }
                     
@@ -145,7 +147,7 @@ async def process_frame(camera_id: int = 1, sr_mode: bool = False, file: UploadF
 
             if crop.size > 0 and crop.shape[0] > 5 and crop.shape[1] > 10:
                 crop_clean = deskew_plate(crop)
-                text = ai_models.reader.predict(crop_clean)
+                text = normalize_plate_ro(ai_models.reader.predict(crop_clean))
                 if text and len(text) >= 5:
                     conf = float(p_box.conf[0])
                     det_obj = {

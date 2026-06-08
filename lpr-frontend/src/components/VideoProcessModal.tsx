@@ -17,6 +17,7 @@ export default function VideoProcessModal({ onClose }: VideoProcessModalProps) {
   const [cameras, setCameras] = useState<Camera[]>([]);
   const [selectedCameraId, setSelectedCameraId] = useState<number>(0);
   const [file, setFile] = useState<File | null>(null);
+  const [frameSkip, setFrameSkip] = useState<number>(4);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -51,7 +52,7 @@ export default function VideoProcessModal({ onClose }: VideoProcessModalProps) {
 
     try {
       const result = await uploadVideoForProcessing(file, selectedCameraId, (p) =>
-        setUploadProgress(p)
+        setUploadProgress(p), frameSkip
       );
       setJobId(result.job_id);
       setUploading(false);
@@ -116,6 +117,29 @@ export default function VideoProcessModal({ onClose }: VideoProcessModalProps) {
                     </option>
                   ))}
                 </select>
+              </div>
+
+              {/* Frame skip control */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-sm font-medium text-gray-300">Viteză procesare</label>
+                  <span className="text-xs text-blue-400 font-mono">
+                    1 din {frameSkip} frame-uri {frameSkip === 1 ? '— maxim (lent)' : frameSkip >= 5 ? '— rapid' : '— recomandat'}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={8}
+                  step={1}
+                  value={frameSkip}
+                  onChange={(e) => setFrameSkip(Number(e.target.value))}
+                  className="w-full accent-blue-500"
+                />
+                <div className="flex justify-between text-xs text-gray-600 mt-0.5">
+                  <span>Lent (maxim)</span>
+                  <span>Rapid (sari mai mult)</span>
+                </div>
               </div>
 
               <div

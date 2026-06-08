@@ -2,6 +2,16 @@
 core/config.py — Environment configuration & constants
 """
 import os
+from pathlib import Path
+
+# Load .env from lpr-ai directory if present
+try:
+    from dotenv import load_dotenv
+    _env_path = Path(__file__).resolve().parents[3] / '.env'
+    if _env_path.exists():
+        load_dotenv(_env_path)
+except ImportError:
+    pass
 
 # Output directory
 OUTPUT_DIR = os.environ.get('OUTPUT_DIR', '/tmp/lpr_outputs')

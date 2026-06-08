@@ -68,3 +68,24 @@ next-env.d.ts
 # Misc
 .DS_Store
 *.pem
+
+# Documents & presentations (not part of source)
+*.docx
+*.pptx
+*.doc
+
+# Exam files
+lpr-signaling/examen_grila*.html
+lpr-signaling/A01-1.png
+
+# Large image directories
+poze_complete/
+github_team/high-res_images/
+github_team/high-res_plate_crops/
+github_team/high-res_plates/
+github_team/more_high-res_images/
+github_team/more_high-res_plate_crops/
+github_team/more_high-res_plates/
+
+# Uploads (runtime generated media)
+lpr-signaling/uploads/

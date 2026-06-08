@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 
 from ..core.config import OUTPUT_DIR, PLATE_CONF_THRESHOLD
 from ..core import models as ai_models
-from ..core.processing import deskew_plate, get_best_result, compute_crop_quality, format_label
+from ..core.processing import deskew_plate, get_best_result, compute_crop_quality, format_label, normalize_plate_ro
 from ..core.detection import send_detection, get_device_for_yolo
 
 logger = logging.getLogger("lpr-ai")
@@ -58,14 +58,13 @@ def get_text_size_unicode(text, font=None):
     return bbox[2] - bbox[0], bbox[3] - bbox[1]
 
 
-async def process_video(video_path: str, camera_id: int, job_id: str):
+async def process_video(video_path: str, camera_id: int, job_id: str, frame_skip: int = 4):
     """
     Process a video file frame by frame:
-    1. Detect vehicles (YOLO tracking)
-    2. Detect plates (YOLO custom)
-    3. OCR with CRNN
-    4. Voting system for consistent results
-    5. Send final detections to signaling server
+    1. Detect vehicles (YOLO tracking) — every frame for tracker continuity
+    2. Detect plates (YOLO custom) + OCR — every `frame_skip` frames
+    3. Voting system for consistent results
+    4. Send final detections to signaling server
     """
     active_jobs[job_id] = {
         "status": "processing",
@@ -73,6 +72,7 @@ async def process_video(video_path: str, camera_id: int, job_id: str):
         "frame": 0,
         "total_frames": 0,
         "detections": 0,
+        "frame_skip": frame_skip,
     }
 
     cap = cv2.VideoCapture(video_path)
@@ -87,7 +87,7 @@ async def process_video(video_path: str, camera_id: int, job_id: str):
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     active_jobs[job_id]["total_frames"] = total_frames
-    logger.info(f"[{job_id}] Processing video: {total_frames} frames @ {fps}fps")
+    logger.info(f"[{job_id}] Processing video: {total_frames} frames @ {fps}fps, frame_skip={frame_skip}")
 
     output_path = os.path.join(OUTPUT_DIR, f"{job_id}.mp4")
     fourcc = cv2.VideoWriter_fourcc(*'mp4v')
@@ -105,24 +105,28 @@ async def process_video(video_path: str, camera_id: int, job_id: str):
         frame_count += 1
         active_jobs[job_id]["frame"] = frame_count
 
+        # Vehicle tracking — every frame so ByteTrack IDs stay consistent
         results_veh = ai_models.model_vehicule.track(
             frame, classes=[2, 3, 5, 7], persist=True, verbose=False,
             tracker="bytetrack.yaml", device=yolo_device,
         )
-        results_plate = ai_models.model_placute(
-            frame, conf=PLATE_CONF_THRESHOLD, verbose=False, device=yolo_device
-        )
 
+        # Plate detection + OCR — only every frame_skip frames
+        do_plate = (frame_count % frame_skip == 0)
         plate_boxes = []
-        for p_box in results_plate[0].boxes:
-            x1, y1, x2, y2 = map(int, p_box.xyxy[0])
-            pad = 6
-            x1c, y1c = max(0, x1 - pad), max(0, y1 - pad)
-            x2c = min(frame.shape[1], x2 + pad)
-            y2c = min(frame.shape[0], y2 + pad)
-            crop = frame[y1c:y2c, x1c:x2c]
-            if crop.size > 0 and crop.shape[0] > 5 and crop.shape[1] > 10:
-                plate_boxes.append({'coords': (x1, y1, x2, y2), 'crop': crop})
+        if do_plate:
+            results_plate = ai_models.model_placute(
+                frame, conf=PLATE_CONF_THRESHOLD, verbose=False, device=yolo_device
+            )
+            for p_box in results_plate[0].boxes:
+                x1, y1, x2, y2 = map(int, p_box.xyxy[0])
+                pad = 6
+                x1c, y1c = max(0, x1 - pad), max(0, y1 - pad)
+                x2c = min(frame.shape[1], x2 + pad)
+                y2c = min(frame.shape[0], y2 + pad)
+                crop = frame[y1c:y2c, x1c:x2c]
+                if crop.size > 0 and crop.shape[0] > 5 and crop.shape[1] > 10:
+                    plate_boxes.append({'coords': (x1, y1, x2, y2), 'crop': crop})
 
         if results_veh[0].boxes.id is not None:
             boxes = results_veh[0].boxes.xyxy.cpu().numpy().astype(int)
@@ -143,7 +147,7 @@ async def process_video(video_path: str, camera_id: int, job_id: str):
                         plate_found = True
                         crop_raw = p_data['crop']
                         crop_clean = deskew_plate(crop_raw)
-                        text = ai_models.reader.predict(crop_clean)
+                        text = normalize_plate_ro(ai_models.reader.predict(crop_clean))
 
                         if text and len(text) >= 5:
                             historic[track_id]['readings'].append(text)
@@ -221,7 +225,7 @@ async def process_video(video_path: str, camera_id: int, job_id: str):
         best_crop = data.get('best_crop')
         if best_crop is not None:
             best_clean = deskew_plate(best_crop)
-            best_ocr = ai_models.reader.predict(best_clean)
+            best_ocr = normalize_plate_ro(ai_models.reader.predict(best_clean))
             if best_ocr and len(best_ocr) >= 5:
                 data['readings'].append(best_ocr)
         best = get_best_result(data['readings'])
@@ -248,9 +252,10 @@ async def process_video(video_path: str, camera_id: int, job_id: str):
 async def process_video_upload(
     camera_id: int,
     background_tasks: BackgroundTasks,
+    frame_skip: int = 4,
     file: UploadFile = File(...),
 ):
-    """Upload a video file for LPR processing."""
+    """Upload a video file for LPR processing. frame_skip=N processes 1 out of every N frames for detection."""
     if not file.content_type or not file.content_type.startswith("video/"):
         if file.content_type != "application/octet-stream":
             raise HTTPException(status_code=400, detail="File must be a video")
@@ -259,6 +264,8 @@ async def process_video_upload(
     allowed_suffixes = {'.mp4', '.avi', '.mkv', '.mov', '.webm'}
     if suffix.lower() not in allowed_suffixes:
         raise HTTPException(status_code=400, detail=f"Unsupported format: {suffix}")
+
+    frame_skip = max(1, min(frame_skip, 10))  # clamp between 1 and 10
 
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix, dir="/tmp")
     try:
@@ -272,8 +279,8 @@ async def process_video_upload(
         raise HTTPException(status_code=500, detail=f"Failed to save file: {e}")
 
     job_id = str(uuid.uuid4())[:8]
-    background_tasks.add_task(process_video, tmp.name, camera_id, job_id)
-    return {"job_id": job_id, "status": "queued", "camera_id": camera_id, "filename": file.filename}
+    background_tasks.add_task(process_video, tmp.name, camera_id, job_id, frame_skip)
+    return {"job_id": job_id, "status": "queued", "camera_id": camera_id, "filename": file.filename, "frame_skip": frame_skip}
 
 
 @router.post("/process/stream")

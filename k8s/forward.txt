@@ -9,4 +9,4 @@ rosu verde portocaliu si in detectii si pe video
 
 + masini care nu  au fost detectate in anumit, 
 cautare dupa un numar anume in  baza de date 
-si un moment de timp
+si un moment de timp 

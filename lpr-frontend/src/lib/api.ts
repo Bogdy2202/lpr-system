@@ -63,6 +63,30 @@ export interface Camera {
   rtsp_url?: string;
   ip?: string;
   is_active: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
+export interface CameraMapSummary {
+  id: number;
+  name: string;
+  location: string;
+  latitude: number | null;
+  longitude: number | null;
+  last_detection: string | null;
+  total_detections: number;
+}
+
+export interface PlateTrackPoint {
+  id: number;
+  plate_text: string;
+  detected_at: string;
+  confidence: number | null;
+  camera_id: number;
+  camera_name: string;
+  location: string;
+  latitude: number | null;
+  longitude: number | null;
 }
 
 export interface PlateDetection {
@@ -112,10 +136,12 @@ export interface PlateDetectionWithCamera extends PlateDetection {
   camera_id: number;
 }
 
-export async function getAllDetections(limit = 50, offset = 0, search = '', cameraId?: number): Promise<{ detections: PlateDetectionWithCamera[]; total: number }> {
+export async function getAllDetections(limit = 50, offset = 0, search = '', cameraId?: number, dateFrom?: string, dateTo?: string): Promise<{ detections: PlateDetectionWithCamera[]; total: number }> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (search) params.append('search', search);
   if (cameraId) params.append('camera_id', String(cameraId));
+  if (dateFrom) params.append('date_from', dateFrom);
+  if (dateTo) params.append('date_to', dateTo);
   const res = await fetchWithAuth(`/api/cameras/all/detections?${params}`);
   const data = await res.json();
   
@@ -124,6 +150,29 @@ export async function getAllDetections(limit = 50, offset = 0, search = '', came
   }
   
   return data;
+}
+
+export interface UndetectedPlate {
+  plate_text: string;
+  last_seen: string;
+  total_detections: number;
+  image_path: string | null;
+  camera_name: string;
+}
+
+export async function getUndetectedPlates(dateFrom: string, dateTo: string, search?: string, cameraId?: number): Promise<{ plates: UndetectedPlate[]; count: number }> {
+  const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo });
+  if (search) params.append('search', search);
+  if (cameraId) params.append('camera_id', String(cameraId));
+  const res = await fetchWithAuth(`/api/cameras/all/undetected?${params}`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Eroare la interogare');
+  return data;
+}
+
+export async function checkDbHealth(): Promise<{ status: string; db_connected: boolean; db_time?: string; error?: string }> {
+  const res = await fetch(`${API_URL}/health/db`);
+  return res.json();
 }
 
 // ==================== Auth API (backup pentru REST) ====================
@@ -245,6 +294,8 @@ export async function createCamera(camera: {
   webrtc_url?: string;
   ip?: string;
   is_active?: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
 }): Promise<Camera> {
   const res = await fetchWithAuth('/api/cameras', {
     method: 'POST',
@@ -359,6 +410,22 @@ export async function removeMyCamera(cameraId: number): Promise<void> {
   }
 }
 
+// ==================== Map API ====================
+
+export async function getMapSummary(): Promise<CameraMapSummary[]> {
+  const res = await fetchWithAuth('/api/cameras/map/summary');
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Eroare la încărcarea hărții');
+  return data.cameras;
+}
+
+export async function getPlateTrack(plate: string): Promise<{ track: PlateTrackPoint[]; plate: string }> {
+  const res = await fetchWithAuth(`/api/cameras/map/plate-track?plate=${encodeURIComponent(plate)}`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Eroare la căutarea traseului');
+  return data;
+}
+
 // Obține permisiunile unui user specific (doar admin)
 export async function getUserPermissions(userId: number): Promise<Camera[]> {
   const res = await fetchWithAuth(`/api/cameras/admin/users/${userId}/permissions`);
@@ -402,7 +469,8 @@ export interface VehicleDetection {
 export async function uploadVideoForProcessing(
   file: File,
   cameraId: number,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  frameSkip: number = 4
 ): Promise<{ job_id: string }> {
   const token = getToken();
   const formData = new FormData();
@@ -410,7 +478,7 @@ export async function uploadVideoForProcessing(
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${API_URL}/api/ai/process/video?camera_id=${cameraId}`);
+    xhr.open('POST', `${API_URL}/api/ai/process/video?camera_id=${cameraId}&frame_skip=${frameSkip}`);
 
     if (token) {
       xhr.setRequestHeader('Authorization', `Bearer ${token}`);
@@ -554,11 +622,7 @@ export async function stopLiveStream(jobId: string): Promise<void> {
 
 function getLpsrUrl(): string {
   if (process.env.NEXT_PUBLIC_LPSR_URL) return process.env.NEXT_PUBLIC_LPSR_URL;
-  if (typeof window !== 'undefined' &&
-      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-    return 'http://localhost:8001';
-  }
-  return '';
+  return '/api/sr';
 }
 
 export const LPSR_URL = getLpsrUrl();
@@ -571,7 +635,7 @@ export interface LpsrResult {
 
 export async function enhancePlate(file: File): Promise<LpsrResult> {
   const formData = new FormData();
-  formData.append('file', file);
+  formData.append('image', file);
 
   const res = await fetch(`${LPSR_URL}/enhance`, {
     method: 'POST',
@@ -585,14 +649,19 @@ export async function enhancePlate(file: File): Promise<LpsrResult> {
   if (!res.ok) {
     throw new Error(data.detail || 'Eroare la procesarea LPSR');
   }
-  return data;
+  // Remap API response to internal format
+  return {
+    plate_hr: data.plate_hr || data.ocr_original || data.plate_text || '',
+    plate_sr: data.plate_sr || data.ocr_improved || data.plate_text || '',
+    image: data.image || data.image_base64 || '',
+  };
 }
 
 export async function lpsrHealthCheck(): Promise<boolean> {
   try {
     const res = await fetch(`${LPSR_URL}/healthcheck`);
-    const data = await res.json();
-    return data.status === 'ONLINE';
+    const data = await res.json().catch(() => null);
+    return res.ok && (data?.status === 'ok' || data?.status === 'ONLINE');
   } catch {
     return false;
   }
@@ -608,6 +677,7 @@ export interface LpsrDetection {
   video_timestamp: number | null;
   original_filename: string | null;
   image_sr_base64: string | null;
+  vehicle_image_base64: string | null;
   created_at: string;
 }
 
@@ -619,6 +689,7 @@ export interface SaveLpsrDetectionParams {
   original_filename?: string;
   image_sr_base64?: string;
   crop_image_base64?: string;
+  vehicle_image_base64?: string;
 }
 
 export async function saveLpsrDetection(params: SaveLpsrDetectionParams): Promise<{ id: number; created_at: string }> {

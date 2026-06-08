@@ -524,6 +524,7 @@ export default function EnhancePage() {
             original_filename: videoFile?.name,
             image_sr_base64: det.lpsrResult?.image,
             crop_image_base64: det.cropDataUrl,
+            vehicle_image_base64: det.vehicleCropDataUrl,
           });
         }
       }

@@ -23,10 +23,16 @@ CREATE TABLE IF NOT EXISTS cameras (
   rtsp_url VARCHAR(500),                     -- ex: rtsp://admin:pass@192.168.1.64:554/Streaming/Channels/101
   ip INET,                                   -- tip IP valid PostgreSQL
   location VARCHAR(100),
+  latitude DECIMAL(10, 7),                  -- coordonată GPS latitudine
+  longitude DECIMAL(10, 7),                 -- coordonată GPS longitudine
   is_active BOOLEAN DEFAULT true,
   created_at TIMESTAMP DEFAULT NOW(),
   updated_at TIMESTAMP DEFAULT NOW()
 );
+
+-- Migrare pentru DB existente: adaugă coloanele lat/lng dacă nu există
+ALTER TABLE cameras ADD COLUMN IF NOT EXISTS latitude DECIMAL(10, 7);
+ALTER TABLE cameras ADD COLUMN IF NOT EXISTS longitude DECIMAL(10, 7);
 
 -- 3. Permisiuni camere per utilizator
 CREATE TABLE IF NOT EXISTS camera_permissions (
@@ -61,10 +67,16 @@ CREATE TABLE IF NOT EXISTS lpsr_detections (
   source_type VARCHAR(20) DEFAULT 'image' CHECK (source_type IN ('image', 'video')),
   video_timestamp DECIMAL(10,2),             -- timestamp-ul frame-ului din video (sec)
   original_filename VARCHAR(255),
-  crop_image_path VARCHAR(500),              -- calea relativă la crop-ul original salvat
-  image_sr_base64 TEXT,                      -- imaginea SR encodată base64
+  crop_image_path VARCHAR(500),              -- calea relativă la crop-ul original (uploads/users/{id}/crops/)
+  sr_image_path VARCHAR(500),                -- calea relativă la imaginea SR (uploads/users/{id}/sr/)
+  image_sr_base64 TEXT,                      -- păstrat pentru compatibilitate (deprecated)
   created_at TIMESTAMP DEFAULT NOW()
 );
+
+-- Migrare pentru DB existente
+ALTER TABLE lpsr_detections ADD COLUMN IF NOT EXISTS sr_image_path VARCHAR(500);
+ALTER TABLE lpsr_detections ADD COLUMN IF NOT EXISTS vehicle_image_path VARCHAR(500);
+ALTER TABLE plate_detections ADD COLUMN IF NOT EXISTS vehicle_image_path VARCHAR(500);
 
 CREATE INDEX IF NOT EXISTS idx_lpsr_user ON lpsr_detections(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_lpsr_plate ON lpsr_detections(plate_sr);

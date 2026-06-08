@@ -13,6 +13,64 @@ from . import models  # Accesam wpod_predictor la runtime
 
 logger = logging.getLogger(__name__)
 
+# Substitutii comune OCR cifra<->litera
+_DIGIT_TO_LETTER = str.maketrans('0158', 'OISB')
+_LETTER_TO_DIGIT = str.maketrans('OISB', '0158')
+
+# Toate codurile de judet valide + B (Bucuresti)
+_ALL_JUDETE = JUDETE_RO | {'B'}
+
+
+def _fix_chars(s: str, want_digits: bool) -> str:
+    """Forteaza caracterele sa fie cifre sau litere prin substitutii OCR comune."""
+    if want_digits:
+        return s.translate(_LETTER_TO_DIGIT)
+    else:
+        return s.translate(_DIGIT_TO_LETTER)
+
+
+def normalize_plate_ro(raw: str) -> str:
+    """
+    Post-procesare OCR: incearca sa mapeze textul brut la formatul
+    placutei romanesti:
+      - Bucuresti: B + 2-3 cifre + 3 litere   (ex: B20TSG, B123ABC)
+      - Judet:     2 litere + 2 cifre + 3 litere (ex: CJ25ABC, IS12DEF)
+    Returneaza textul normalizat sau originalul daca nu se potriveste.
+    """
+    if not raw:
+        return raw
+
+    s = re.sub(r'[^A-Z0-9]', '', raw.upper())
+
+    # ---- Incearca format Bucuresti: B + 2-3 cifre + 3 litere ----
+    # lungime asteptata: 6 sau 7
+    if len(s) in (6, 7) and s[0] in ('B', '8', '3'):
+        candidate = 'B' + s[1:]
+        # pozitia 1..len-3 = cifre, ultimele 3 = litere
+        nr_len = len(candidate) - 4  # 2 sau 3
+        if nr_len in (2, 3):
+            nr_part  = _fix_chars(candidate[1:1+nr_len], want_digits=True)
+            lit_part = _fix_chars(candidate[1+nr_len:], want_digits=False)
+            if nr_part.isdigit() and lit_part.isalpha():
+                result = 'B' + nr_part + lit_part
+                logger.debug(f"normalize_plate_ro: {raw!r} -> {result!r} (Bucuresti)")
+                return result
+
+    # ---- Incearca format judet: 2 litere + 2 cifre + 3 litere ----
+    # lungime asteptata: 7
+    if len(s) == 7:
+        jud_part = _fix_chars(s[:2], want_digits=False)
+        nr_part  = _fix_chars(s[2:4], want_digits=True)
+        lit_part = _fix_chars(s[4:], want_digits=False)
+        if jud_part in _ALL_JUDETE and nr_part.isdigit() and lit_part.isalpha():
+            result = jud_part + nr_part + lit_part
+            logger.debug(f"normalize_plate_ro: {raw!r} -> {result!r} (judet)")
+            return result
+
+    # ---- Fallback: curata si returneaza ce a recunoscut modelul ----
+    logger.debug(f"normalize_plate_ro: {raw!r} -> nu se potriveste formatul RO, returnam curatat")
+    return s
+
 
 def order_points(pts):
     rect = np.zeros((4, 2), dtype="float32")

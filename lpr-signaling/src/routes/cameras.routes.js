@@ -23,6 +23,55 @@ const authMiddleware = (req, res, next) => {
   next();
 };
 
+// GET /api/cameras/map/summary - Camere cu coordonate GPS + statistici detecții (pentru hartă)
+// IMPORTANT: trebuie ÎNAINTE de /:id
+router.get('/map/summary', authMiddleware, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT c.id, c.name, c.location, c.latitude, c.longitude,
+              MAX(pd.detected_at) as last_detection,
+              COUNT(pd.id)::int as total_detections
+       FROM cameras c
+       JOIN camera_permissions cp ON cp.camera_id = c.id
+       LEFT JOIN plate_detections pd ON pd.camera_id = c.id
+       WHERE cp.user_id = $1 AND c.is_active = true
+       GROUP BY c.id
+       ORDER BY c.name`,
+      [req.user.user_id]
+    );
+    res.json({ cameras: result.rows });
+  } catch (err) {
+    console.error('Eroare map summary:', err);
+    res.status(500).json({ error: 'Eroare server' });
+  }
+});
+
+// GET /api/cameras/map/plate-track?plate=AB12CDE - Traseu plăcuță pe hartă
+// IMPORTANT: trebuie ÎNAINTE de /:id
+router.get('/map/plate-track', authMiddleware, async (req, res) => {
+  const plate = (req.query.plate || '').trim().toUpperCase();
+  if (!plate) return res.status(400).json({ error: 'Parametrul plate este obligatoriu' });
+
+  try {
+    const result = await pool.query(
+      `SELECT pd.id, pd.plate_text, pd.detected_at, pd.confidence,
+              c.id as camera_id, c.name as camera_name, c.location,
+              c.latitude, c.longitude
+       FROM plate_detections pd
+       JOIN cameras c ON pd.camera_id = c.id
+       JOIN camera_permissions cp ON cp.camera_id = c.id
+       WHERE cp.user_id = $1 AND pd.plate_text ILIKE $2
+       ORDER BY pd.detected_at ASC
+       LIMIT 200`,
+      [req.user.user_id, plate]
+    );
+    res.json({ track: result.rows, plate });
+  } catch (err) {
+    console.error('Eroare plate track:', err);
+    res.status(500).json({ error: 'Eroare server' });
+  }
+});
+
 // GET /api/cameras - Listează camerele la care are acces utilizatorul
 router.get('/', authMiddleware, async (req, res) => {
   try {
@@ -42,6 +91,74 @@ router.get('/', authMiddleware, async (req, res) => {
   }
 });
 
+// GET /api/cameras/all/undetected - Plăcuțe nevăzute într-o perioadă dată
+// IMPORTANT: Trebuie să fie ÎNAINTE de /:id
+router.get('/all/undetected', authMiddleware, async (req, res) => {
+  const dateFrom = req.query.date_from;
+  const dateTo = req.query.date_to;
+  const search = (req.query.search || '').trim();
+  const cameraId = req.query.camera_id ? parseInt(req.query.camera_id) : null;
+
+  if (!dateFrom || !dateTo) {
+    return res.status(400).json({ error: 'date_from și date_to sunt obligatorii' });
+  }
+
+  try {
+    const params = [req.user.user_id, dateFrom, dateTo];
+    let idx = 4;
+
+    let cameraClause = '';
+    if (cameraId) {
+      cameraClause = `AND c.id = $${idx}`;
+      params.push(cameraId);
+      idx++;
+    }
+
+    let searchClause = '';
+    if (search) {
+      searchClause = `AND pd.plate_text ILIKE $${idx}`;
+      params.push(`%${search}%`);
+      idx++;
+    }
+
+    // Subquery uses same $1 (userId), $2 (dateFrom), $3 (dateTo), optionally $4 (cameraId)
+    const subqueryCameraClause = cameraId ? 'AND c2.id = $4' : '';
+
+    const result = await pool.query(
+      `SELECT pd.plate_text,
+              MAX(pd.detected_at) as last_seen,
+              COUNT(*)::int as total_detections,
+              MAX(pd.image_path) as image_path,
+              MAX(c.name) as camera_name
+       FROM plate_detections pd
+       JOIN cameras c ON pd.camera_id = c.id
+       JOIN camera_permissions cp ON cp.camera_id = c.id
+       WHERE cp.user_id = $1
+         ${cameraClause}
+         ${searchClause}
+         AND pd.plate_text NOT IN (
+           SELECT DISTINCT pd2.plate_text
+           FROM plate_detections pd2
+           JOIN cameras c2 ON pd2.camera_id = c2.id
+           JOIN camera_permissions cp2 ON cp2.camera_id = c2.id
+           WHERE cp2.user_id = $1
+             AND pd2.detected_at >= $2
+             AND pd2.detected_at <= $3
+             ${subqueryCameraClause}
+         )
+       GROUP BY pd.plate_text
+       ORDER BY last_seen DESC
+       LIMIT 200`,
+      params
+    );
+
+    res.json({ plates: result.rows, count: result.rows.length });
+  } catch (err) {
+    console.error('Eroare undetected:', err);
+    res.status(500).json({ error: 'Eroare server' });
+  }
+});
+
 // GET /api/cameras/all/detections - Toate detecțiile pentru camerele utilizatorului
 // IMPORTANT: Această rută trebuie să fie ÎNAINTE de /:id pentru a nu fi interceptată
 router.get('/all/detections', authMiddleware, async (req, res) => {
@@ -49,6 +166,8 @@ router.get('/all/detections', authMiddleware, async (req, res) => {
   const offset = parseInt(req.query.offset) || 0;
   const search = (req.query.search || '').trim();
   const cameraId = req.query.camera_id ? parseInt(req.query.camera_id) : null;
+  const dateFrom = req.query.date_from || null;
+  const dateTo = req.query.date_to || null;
   
   try {
     const params = [req.user.user_id];
@@ -63,6 +182,16 @@ router.get('/all/detections', authMiddleware, async (req, res) => {
     if (cameraId) {
       where += ` AND c.id = $${idx}`;
       params.push(cameraId);
+      idx++;
+    }
+    if (dateFrom) {
+      where += ` AND pd.detected_at >= $${idx}`;
+      params.push(dateFrom);
+      idx++;
+    }
+    if (dateTo) {
+      where += ` AND pd.detected_at <= $${idx}`;
+      params.push(dateTo);
       idx++;
     }
 
@@ -161,7 +290,7 @@ const adminMiddleware = (req, res, next) => {
 
 // POST /api/cameras - Creează o cameră nouă (doar admin)
 router.post('/', authMiddleware, adminMiddleware, async (req, res) => {
-  const { name, location, webrtc_url, rtsp_url, ip, is_active = true } = req.body;
+  const { name, location, webrtc_url, rtsp_url, ip, is_active = true, latitude, longitude } = req.body;
 
   if (!name || !location) {
     return res.status(400).json({ error: 'Numele și locația sunt obligatorii' });
@@ -169,13 +298,15 @@ router.post('/', authMiddleware, adminMiddleware, async (req, res) => {
 
   // Validare IP (coloana e de tip INET în PostgreSQL)
   const cleanIp = ip && /^\d{1,3}(\.\d{1,3}){3}$/.test(ip.trim()) ? ip.trim() : null;
+  const cleanLat = latitude != null && !isNaN(parseFloat(latitude)) ? parseFloat(latitude) : null;
+  const cleanLng = longitude != null && !isNaN(parseFloat(longitude)) ? parseFloat(longitude) : null;
 
   try {
     const result = await pool.query(
-      `INSERT INTO cameras (name, location, webrtc_url, rtsp_url, ip, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id, name, location, webrtc_url, rtsp_url, ip, is_active`,
-      [name, location, webrtc_url || null, rtsp_url || null, cleanIp, is_active]
+      `INSERT INTO cameras (name, location, webrtc_url, rtsp_url, ip, is_active, latitude, longitude)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING id, name, location, webrtc_url, rtsp_url, ip, is_active, latitude, longitude`,
+      [name, location, webrtc_url || null, rtsp_url || null, cleanIp, is_active, cleanLat, cleanLng]
     );
 
     res.status(201).json({ 
@@ -191,7 +322,10 @@ router.post('/', authMiddleware, adminMiddleware, async (req, res) => {
 // PUT /api/cameras/:id - Actualizează o cameră (doar admin)
 router.put('/:id', authMiddleware, adminMiddleware, async (req, res) => {
   const cameraId = parseInt(req.params.id);
-  const { name, location, webrtc_url, rtsp_url, ip, is_active } = req.body;
+  const { name, location, webrtc_url, rtsp_url, ip, is_active, latitude, longitude } = req.body;
+
+  const cleanLat = latitude != null && !isNaN(parseFloat(latitude)) ? parseFloat(latitude) : undefined;
+  const cleanLng = longitude != null && !isNaN(parseFloat(longitude)) ? parseFloat(longitude) : undefined;
 
   try {
     const result = await pool.query(
@@ -201,10 +335,12 @@ router.put('/:id', authMiddleware, adminMiddleware, async (req, res) => {
            webrtc_url = COALESCE($3, webrtc_url),
            rtsp_url = COALESCE($4, rtsp_url),
            ip = COALESCE($5, ip),
-           is_active = COALESCE($6, is_active)
-       WHERE id = $7
-       RETURNING id, name, location, webrtc_url, rtsp_url, ip, is_active`,
-      [name, location, webrtc_url, rtsp_url, ip, is_active, cameraId]
+           is_active = COALESCE($6, is_active),
+           latitude = COALESCE($7, latitude),
+           longitude = COALESCE($8, longitude)
+       WHERE id = $9
+       RETURNING id, name, location, webrtc_url, rtsp_url, ip, is_active, latitude, longitude`,
+      [name, location, webrtc_url, rtsp_url, ip, is_active, cleanLat ?? null, cleanLng ?? null, cameraId]
     );
 
     if (result.rows.length === 0) {

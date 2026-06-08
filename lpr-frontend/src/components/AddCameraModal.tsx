@@ -25,6 +25,8 @@ export default function AddCameraModal({ onClose, onCameraAdded }: AddCameraModa
   const [rtspUrl, setRtspUrl] = useState('');
   const [ip, setIp] = useState('');
   const [isActive, setIsActive] = useState(true);
+  const [latitude, setLatitude] = useState('');
+  const [longitude, setLongitude] = useState('');
   
   // Camera creată
   const [createdCamera, setCreatedCamera] = useState<Camera | null>(null);
@@ -67,6 +69,8 @@ export default function AddCameraModal({ onClose, onCameraAdded }: AddCameraModa
         rtsp_url: rtspUrl,
         ip: ip || undefined,
         is_active: isActive,
+        latitude: latitude ? parseFloat(latitude) : null,
+        longitude: longitude ? parseFloat(longitude) : null,
       });
       
       setCreatedCamera(camera);
@@ -213,6 +217,31 @@ export default function AddCameraModal({ onClose, onCameraAdded }: AddCameraModa
                   className="w-full px-4 py-2 bg-black/50 border border-blue-500/30 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                   placeholder="Ex: 192.168.1.100"
                 />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">Latitudine GPS</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={latitude}
+                    onChange={(e) => setLatitude(e.target.value)}
+                    className="w-full px-4 py-2 bg-black/50 border border-blue-500/30 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    placeholder="Ex: 44.4315"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">Longitudine GPS</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={longitude}
+                    onChange={(e) => setLongitude(e.target.value)}
+                    className="w-full px-4 py-2 bg-black/50 border border-blue-500/30 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    placeholder="Ex: 26.1025"
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-3">
